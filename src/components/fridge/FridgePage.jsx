@@ -10,12 +10,10 @@ import Button from '../ui/Button'
 import { Input } from '../ui/Input'
 import { useDeferredDelete } from '../../hooks/useDeferredDelete'
 import PageHeader from '../layout/PageHeader'
-import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import OfflineNotice from '../ui/OfflineNotice'
 
 export default function FridgePage({ user }) {
-  const { items, loading, error, add, remove, update, reload } = useFridge(user.id)
-  const online = useOnlineStatus()
+  const { items, loading, error, add, remove, update, reload, fromCache, savedAt } = useFridge(user.id)
   const { staples, isActive, toggle, loading: pantryLoading } = usePantry(user.id)
   const [showForm, setShowForm] = useState(false)
   const [prefill, setPrefill]   = useState('')
@@ -26,7 +24,8 @@ export default function FridgePage({ user }) {
 
   const visible = useMemo(() => items.filter(i => !pending.has(i.id)), [items, pending])
   const isEmpty = visible.length === 0
-  const loadFailed = !loading && isEmpty && (!online || Boolean(error))
+  // `error` is only set when there is nothing saved to fall back on.
+  const loadFailed = !loading && isEmpty && Boolean(error)
   const totalIngredients = visible.length + staples.length
   const canFindRecipes = totalIngredients >= 2
 
@@ -64,6 +63,12 @@ export default function FridgePage({ user }) {
         <div className="pt-6">
           <AddIngredientForm key={prefill} onAdd={add} onClose={() => setShowForm(false)} initialName={prefill} />
         </div>
+      )}
+
+      {fromCache && (
+        <p role="status" className="pt-6 text-[15px]" style={{ color: 'var(--ink-muted)' }}>
+          Showing the copy saved {new Date(savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Changes you make now sync when you reconnect.
+        </p>
       )}
 
       {!loading && !isEmpty && (

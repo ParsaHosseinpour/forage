@@ -4,11 +4,12 @@ import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import { useToast } from '../ui/Toast'
 import {
-  signOut, updateUserMeta, updatePassword, deleteMyAccount,
+  updateUserMeta, updatePassword, deleteMyAccount,
 } from '../../lib/supabase'
 import { DIETS, SERVING_CHOICES, getPrefs, shownName } from '../../lib/preferences'
 import PageHeader from '../layout/PageHeader'
 import { useInstallPrompt } from '../../hooks/useInstallPrompt'
+import { signOutWithGuard } from '../../lib/signOut'
 
 function Section({ title, description, children, tone = 'default' }) {
   const danger = tone === 'danger'
@@ -251,7 +252,7 @@ export default function ProfilePage({ user }) {
 
         {/* Session */}
         <Section title="Sign out" description="End your session on this device.">
-          <Button variant="secondary" onClick={() => signOut()}>
+          <Button variant="secondary" onClick={() => signOutWithGuard(user.id)}>
             <LogOut size={16} strokeWidth={1.75} />
             Sign out
           </Button>

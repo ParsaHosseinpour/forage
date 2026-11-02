@@ -177,14 +177,15 @@ export const clearShoppingChecks = (userId) =>
 
 // ─── Pantry staples helpers ───────────────────────────────────────────────────
 
+/** Resolves to { data: string[] | null, error }. A failed read is an error, not an empty list. */
 export const getPantryStaples = async (userId) => {
   const { data, error } = await supabase
     .from('profiles')
     .select('pantry_staples')
     .eq('id', userId)
     .single()
-  if (error || !data) return []
-  return data.pantry_staples ?? []
+  if (error) return { data: null, error }
+  return { data: data?.pantry_staples ?? [], error: null }
 }
 
 export const setPantryStaples = (userId, staples) =>

@@ -1,97 +1,124 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   getFridgeItems,
   addFridgeItem,
   deleteFridgeItem,
   updateFridgeItem,
 } from '../lib/supabase'
-import { sanitiseUnit, mergeQuantity, toBaseUnit } from '../lib/unitNorm'
+import { planAdd } from '../lib/fridgePlan'
+import { applyOps, enqueue, readOutbox, readCache, writeCache, newId, subscribeOutbox } from '../lib/outbox'
+import { isRetryable } from '../lib/syncEngine'
+import { SYNCED_EVENT } from './useSyncManager'
 
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
+
+/**
+ * The fridge. Online it talks to the server directly. Offline (or when a request
+ * fails because the network is down) changes are queued and shown at once, and
+ * the sync manager replays them on reconnect. What you see is always the last
+ * known server data with queued changes applied on top.
+ */
 export function useFridge(userId) {
-  const [items, setItems]     = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError]     = useState(null)
+  const cached = useMemo(() => readCache(userId, 'fridge'), [userId])
+  const [snapshot, setSnapshot] = useState(() => cached?.data ?? [])
+  const [ops, setOps]           = useState(() => readOutbox(userId))
+  const [loading, setLoading]   = useState(() => !cached)
+  const [error, setError]       = useState(null)
+  const [savedAt, setSavedAt]   = useState(null)     // set while showing a saved copy, not live data
+  const snapshotRef = useRef(snapshot)
+
+  const commit = useCallback((next) => {
+    snapshotRef.current = next
+    setSnapshot(next)
+    writeCache(userId, 'fridge', next)
+  }, [userId])
+
+  // Keep the queue in step with storage (this tab and others).
+  useEffect(() => {
+    const sync = () => setOps(readOutbox(userId))
+    sync()
+    return subscribeOutbox(sync)
+  }, [userId])
 
   const load = useCallback(async () => {
     if (!userId) return
-    setLoading(true)
+    if (!readCache(userId, 'fridge')) setLoading(true)
     const { data, error } = await getFridgeItems(userId)
-    if (error) setError(error.message)
-    else setItems(data ?? [])
+    if (error) {
+      const hit = readCache(userId, 'fridge')
+      if (hit) { snapshotRef.current = hit.data; setSnapshot(hit.data); setSavedAt(hit.savedAt); setError(null) }
+      else setError(error.message)
+    } else {
+      commit(data ?? [])
+      setSavedAt(null)
+      setError(null)
+    }
     setLoading(false)
-  }, [userId])
+  }, [userId, commit])
 
   useEffect(() => { load() }, [load])
 
+  // Refresh when the connection returns or the sync manager has pushed changes.
+  useEffect(() => {
+    window.addEventListener('online', load)
+    window.addEventListener(SYNCED_EVENT, load)
+    return () => {
+      window.removeEventListener('online', load)
+      window.removeEventListener(SYNCED_EVENT, load)
+    }
+  }, [load])
+
+  const items = useMemo(
+    () => applyOps(snapshot, ops.filter(o => o.type.startsWith('fridge/'))),
+    [snapshot, ops],
+  )
+
+  // Changes go straight to the server only when nothing is waiting in the queue,
+  // so they can never overtake an earlier offline change.
+  const canGoDirect = () => !isOffline() && readOutbox(userId).length === 0
+
   /**
-   * Smart add — before inserting, check if an item with the same name
-   * (case-insensitive) already exists and try to merge quantities.
-   *
-   * Also sanitises the unit against the ingredient's physical domain
-   * so "1L chicken" becomes "1 chicken" (unit stripped).
+   * Smart add: merge into an existing row for the same ingredient when the
+   * units are compatible, otherwise insert. The decision lives in planAdd so
+   * online and offline behave identically.
    */
-  const add = async ({ name, quantity, unit, category }) => {
-    const cleanName = name.trim()
+  const add = async (input) => {
+    const plan = planAdd(input, items)
+    if (plan.kind === 'merge') return update(plan.id, plan.patch)
 
-    // ── 1. Unit sanitisation ──────────────────────────────────────────────
-    const cleanUnit = sanitiseUnit(cleanName, unit)
-
-    // ── 2. Normalise quantity to base metric before storage ───────────────
-    let storeQty  = quantity || null
-    let storeUnit = cleanUnit || null
-
-    if (quantity && cleanUnit) {
-      const { amount: baseAmt, unit: baseU } = toBaseUnit(Number(quantity), cleanUnit)
-      storeQty  = baseAmt
-      storeUnit = baseU
+    const id = newId()               // the row keeps this id, so a retry can never duplicate it
+    if (canGoDirect()) {
+      const { data, error } = await addFridgeItem({ id, user_id: userId, ...plan.row })
+      if (!error) { commit([data, ...snapshotRef.current]); return data }
+      if (!isRetryable(error)) throw new Error(error.message)
     }
-
-    // ── 3. Check for existing item with same normalised name ──────────────
-    const existing = items.find(
-      i => i.name.toLowerCase() === cleanName.toLowerCase()
-    )
-
-    if (existing && storeQty !== null) {
-      const merged = mergeQuantity(
-        { quantity: existing.quantity, unit: existing.unit || '' },
-        { quantity: storeQty,          unit: storeUnit || '' },
-      )
-
-      if (merged !== null) {
-        // Merge: update existing row instead of inserting
-        const { data, error } = await updateFridgeItem(existing.id, merged)
-        if (error) throw new Error(error.message)
-        setItems(prev => prev.map(i => i.id === existing.id ? data : i))
-        return data
-      }
-      // If null: incompatible units → fall through to create a new row
-    }
-
-    // ── 4. Normal insert ──────────────────────────────────────────────────
-    const { data, error } = await addFridgeItem({
-      user_id:  userId,
-      name:     cleanName,
-      quantity: storeQty,
-      unit:     storeUnit,
-      category: category || 'other',
-    })
-    if (error) throw new Error(error.message)
-    setItems(prev => [data, ...prev])
-    return data
+    enqueue(userId, { type: 'fridge/insert', id, row: plan.row })
+    return { id, user_id: userId, ...plan.row, _pending: true }
   }
 
   const remove = async (id) => {
-    const { error } = await deleteFridgeItem(id)
-    if (error) throw new Error(error.message)
-    setItems(prev => prev.filter(i => i.id !== id))
+    if (canGoDirect()) {
+      const { error } = await deleteFridgeItem(id)
+      if (!error) { commit(snapshotRef.current.filter(i => i.id !== id)); return }
+      if (!isRetryable(error)) throw new Error(error.message)
+    }
+    enqueue(userId, { type: 'fridge/delete', id })
   }
 
   const update = async (id, updates) => {
-    const { data, error } = await updateFridgeItem(id, updates)
-    if (error) throw new Error(error.message)
-    setItems(prev => prev.map(i => i.id === id ? data : i))
-    return data
+    if (canGoDirect()) {
+      const { data, error } = await updateFridgeItem(id, updates)
+      if (!error) { commit(snapshotRef.current.map(i => (i.id === id ? data : i))); return data }
+      if (!isRetryable(error)) throw new Error(error.message)
+    }
+    enqueue(userId, { type: 'fridge/update', id, patch: updates })
+    return { ...items.find(i => i.id === id), ...updates, _pending: true }
   }
 
-  return { items, loading, error, add, remove, update, reload: load }
+  return {
+    items, loading, error, add, remove, update, reload: load,
+    fromCache: savedAt !== null,
+    savedAt,
+    pending: ops.filter(o => o.type.startsWith('fridge/')).length,
+  }
 }

@@ -15,9 +15,13 @@ import SchedulePage from './components/schedule/SchedulePage'
 import ProfilePage from './components/profile/ProfilePage'
 import { usePageTitle } from './hooks/usePageTitle'
 import OfflineBanner from './components/ui/OfflineBanner'
+import ErrorBoundary from './components/ui/ErrorBoundary'
+import SyncNotifier from './components/ui/SyncNotifier'
+import { useSyncManager } from './hooks/useSyncManager'
 
 function ProtectedLayout({ user }) {
   usePageTitle()
+  useSyncManager(user.id)
   const { pathname } = useLocation()
   const { hue, ink } = hueFor(pathname)
   const [slot, setSlot] = useState(null)
@@ -26,9 +30,11 @@ function ProtectedLayout({ user }) {
     <div className="min-h-screen" style={{ background: 'var(--bg)', '--hue': hue, '--hue-ink': ink }}>
       <HeaderSlotContext.Provider value={slot}>
         <Navbar user={user} />
-        <OfflineBanner />
+        <OfflineBanner userId={user.id} />
+        <SyncNotifier />
         <div ref={setSlot} />
         <main className="pb-24 md:pb-0">
+          <ErrorBoundary resetKey={pathname}>
           <Routes>
             <Route path="/fridge"   element={<FridgePage  user={user} />} />
             <Route path="/recipes"  element={<RecipesPage user={user} />} />
@@ -38,6 +44,7 @@ function ProtectedLayout({ user }) {
             <Route path="/profile"  element={<ProfilePage  user={user} />} />
             <Route path="*"         element={<Navigate to="/fridge" replace />} />
           </Routes>
+          </ErrorBoundary>
         </main>
       </HeaderSlotContext.Provider>
     </div>

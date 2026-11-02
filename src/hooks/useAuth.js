@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
+import { clearUserData } from '../lib/outbox'
 
 export function useAuth() {
   const [user, setUser]               = useState(null)
@@ -9,10 +10,12 @@ export function useAuth() {
   // shows the "set new password" screen instead of the normal logged-in view,
   // even though Supabase has technically created a session for them.
   const [passwordRecovery, setPasswordRecovery] = useState(false)
+  const lastUserId = useRef(null)   // so we know whose offline data to clear on sign-out
 
   useEffect(() => {
     // Resolve initial session
     supabase.auth.getSession().then(({ data: { session } }) => {
+      lastUserId.current = session?.user?.id ?? null
       setUser(session?.user ?? null)
       setLoading(false)
     })
@@ -20,6 +23,8 @@ export function useAuth() {
     // Keep in sync with auth state changes (login / logout / token refresh /
     // password recovery link clicked)
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') clearUserData(lastUserId.current)   // nothing lingers on a shared device
+      lastUserId.current = session?.user?.id ?? lastUserId.current
       setUser(session?.user ?? null)
       if (event === 'PASSWORD_RECOVERY') {
         setPasswordRecovery(true)

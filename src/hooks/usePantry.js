@@ -1,5 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { getPantryStaples, setPantryStaples } from '../lib/supabase'
+import { applyStaples, enqueue, readOutbox, readCache, writeCache, subscribeOutbox } from '../lib/outbox'
+import { isRetryable } from '../lib/syncEngine'
+import { SYNCED_EVENT } from './useSyncManager'
 
 export const DEFAULT_STAPLES = [
   'salt', 'black pepper', 'olive oil', 'vegetable oil', 'butter',
@@ -7,40 +10,61 @@ export const DEFAULT_STAPLES = [
   'soy sauce', 'vinegar', 'lemon juice', 'baking powder',
 ]
 
-// Always coerce DB response to a plain array — guards against null,
+// Always coerce DB response to a plain array: guards against null,
 // undefined, or unexpected Supabase response shapes.
 const toArray = (val) => (Array.isArray(val) ? val : [])
 
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
+
+/** Pantry staples, with the same offline behaviour as the fridge. */
 export function usePantry(userId) {
-  const [staples, setStaples] = useState([])
-  const [loading, setLoading] = useState(true)
+  const cached = useMemo(() => readCache(userId, 'pantry'), [userId])
+  const [snapshot, setSnapshot] = useState(() => toArray(cached?.data))
+  const [ops, setOps]           = useState(() => readOutbox(userId))
+  const [loading, setLoading]   = useState(() => Boolean(userId) && !cached)
 
   useEffect(() => {
-    if (!userId) { setLoading(false); return }
-    getPantryStaples(userId)
-      .then(data => setStaples(toArray(data)))   // never pipes null into state
-      .catch(() => setStaples([]))               // DB error → safe empty array
-      .finally(() => setLoading(false))
+    const sync = () => setOps(readOutbox(userId))
+    sync()
+    return subscribeOutbox(sync)
   }, [userId])
 
-  const toggle = useCallback((name) => {
-    setStaples(prev => {
-      // Defensive coercion: if prev is somehow null/undefined, treat as []
-      const current = toArray(prev)
-      const next = current.includes(name)
-        ? current.filter(s => s !== name)
-        : [...current, name]
-      // Wrap in Promise.resolve so .catch is guaranteed (Supabase builder ≠ native Promise)
-      Promise.resolve(setPantryStaples(userId, next)).catch(console.error)
-      return next
-    })
+  const load = useCallback(async () => {
+    if (!userId) { setLoading(false); return }
+    const { data, error } = await getPantryStaples(userId)
+    if (!error) {                       // a failed read keeps what we have, it does not mean "no staples"
+      const list = toArray(data)
+      setSnapshot(list)
+      writeCache(userId, 'pantry', list)
+    }
+    setLoading(false)
   }, [userId])
+
+  useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    window.addEventListener('online', load)
+    window.addEventListener(SYNCED_EVENT, load)
+    return () => {
+      window.removeEventListener('online', load)
+      window.removeEventListener(SYNCED_EVENT, load)
+    }
+  }, [load])
+
+  const staples = useMemo(() => toArray(applyStaples(snapshot, ops)), [snapshot, ops])
+
+  const toggle = useCallback(async (name) => {
+    const next = staples.includes(name) ? staples.filter(s => s !== name) : [...staples, name]
+    if (!isOffline() && readOutbox(userId).length === 0) {
+      const { error } = await setPantryStaples(userId, next)
+      if (!error) { setSnapshot(next); writeCache(userId, 'pantry', next); return }
+      if (!isRetryable(error)) { console.error(error); return }
+    }
+    enqueue(userId, { type: 'pantry/set', staples: next })
+  }, [userId, staples])
 
   // Safe guard: never calls .includes on a non-array
-  const isActive = useCallback(
-    (name) => toArray(staples).includes(name),
-    [staples]
-  )
+  const isActive = useCallback((name) => staples.includes(name), [staples])
 
-  return { staples: toArray(staples), loading, toggle, isActive }
+  return { staples, loading, toggle, isActive }
 }

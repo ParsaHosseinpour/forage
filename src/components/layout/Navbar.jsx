@@ -1,6 +1,6 @@
 import { NavLink, Link, useNavigate } from 'react-router-dom'
 import { Refrigerator, UtensilsCrossed, Bookmark, CalendarDays, History, LogOut } from 'lucide-react'
-import { signOut } from '../../lib/supabase'
+import { signOutWithGuard } from '../../lib/signOut'
 import { shownName } from '../../lib/preferences'
 import { HUES } from '../../lib/hues'
 import Produce from '../ui/Produce'
@@ -75,7 +75,7 @@ export default function Navbar({ user }) {
               <Avatar user={user} />
               <span className="text-[15px] font-semibold group-hover:underline underline-offset-4">{shownName(user)}</span>
             </Link>
-            <button onClick={() => signOut()} className="text-[15px] font-semibold underline-offset-4 hover:underline" style={{ color: 'var(--ink-muted)' }}>
+            <button onClick={() => signOutWithGuard(user.id)} className="text-[15px] font-semibold underline-offset-4 hover:underline" style={{ color: 'var(--ink-muted)' }}>
               Sign out
             </button>
           </div>
@@ -87,7 +87,7 @@ export default function Navbar({ user }) {
         <Wordmark />
         <div className="flex items-center gap-1">
           <button onClick={() => navigate('/profile')} aria-label="Profile and settings" className="p-1"><Avatar user={user} size={34} /></button>
-          <button onClick={() => signOut()} className="p-2 rounded-[10px]" style={{ color: 'var(--ink-muted)' }} aria-label="Sign out">
+          <button onClick={() => signOutWithGuard(user.id)} className="p-2 rounded-[10px]" style={{ color: 'var(--ink-muted)' }} aria-label="Sign out">
             <LogOut size={18} strokeWidth={1.75} />
           </button>
         </div>

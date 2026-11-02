@@ -7,14 +7,17 @@ import { ToastProvider } from './components/ui/Toast.jsx'
 import PwaUpdater from './components/ui/PwaUpdater.jsx'
 import { isSupabaseConfigured } from './lib/supabaseConfig'
 import './lib/installPrompt'
+import ErrorBoundary from './components/ui/ErrorBoundary.jsx'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     {isSupabaseConfigured ? (
-      <ToastProvider>
-        <App />
-        <PwaUpdater />
-      </ToastProvider>
+      <ErrorBoundary fullPage>
+        <ToastProvider>
+          <App />
+          <PwaUpdater />
+        </ToastProvider>
+      </ErrorBoundary>
     ) : (
       <ConfigMissing />
     )}
