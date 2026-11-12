@@ -60,15 +60,18 @@ const FRACTIONS = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 0.333, '⅔': 0.66
 // Articles and noise words to strip from ingredient names
 const NOISE = /^(of|the|a|an|some|fresh|dried|frozen|organic|large|small|medium|big|ripe|raw|cooked|minced|chopped|diced|sliced|grated|crushed)\s+/gi
 
+const round3 = (x) => Math.round(x * 1000) / 1000
+
 function normaliseNum(s) {
-  // Handle fraction chars
+  // Mixed numbers come first, while their pieces are still intact:
+  // "1½" / "1 ½" -> 1.5   and   "1 1/2" -> 1.5
+  s = s.replace(/(\d+)\s*(½|¼|¾|⅓|⅔|⅛)/g, (_, n, f) => String(round3(Number(n) + FRACTIONS[f])))
+  s = s.replace(/(\d+)\s+(\d+)\/(\d+)/g, (_, w, n, d) => String(round3(Number(w) + Number(n) / Number(d))))
+  // Then a lone fraction character ("½ cup") and "1/2" style
   for (const [frac, val] of Object.entries(FRACTIONS)) {
     s = s.replace(frac, String(val))
   }
-  // Handle "1½" or "1 ½" → 1.5
-  s = s.replace(/(\d+)\s*(½|¼|¾|⅓|⅔|⅛)/g, (_, n, f) => String(Number(n) + FRACTIONS[f]))
-  // Handle "1/2" style
-  s = s.replace(/(\d+)\/(\d+)/g, (_, n, d) => String(Number(n) / Number(d)))
+  s = s.replace(/(\d+)\/(\d+)/g, (_, n, d) => String(round3(Number(n) / Number(d))))
   return s
 }
 
