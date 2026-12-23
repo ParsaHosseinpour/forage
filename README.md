@@ -19,8 +19,8 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 - **Cooking history.** A timeline of everything you've cooked, taggable by meal type, rateable on a five-point scale, with a weekly summary and a "cook again" shortcut.
 - **Weekly meal planner.** A 7-day grid with 4 slots per day. Browse any week, schedule a recipe into any week up to 12 weeks ahead from the recipe page, copy a week into the next one (meals already there are skipped), and cook straight from the plan (same deduction flow as the recipe page).
 - **Profile and settings.** Display name, default servings and default diet (used as the starting filters on Recipes), password change, sign out, and delete account (behind a type-your-email confirmation).
-- **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Your data still lives online: while offline you see an "offline" bar and a clear message instead of an empty page, and everything reloads when you reconnect. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
-- **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Each page sets its own tab title.
+- **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Offline viewing and editing covers **fridge and pantry staples only**: your last saved copy stays visible with its timestamp, and changes are queued and synced when you reconnect (sign-out warns before discarding unsynced changes). Other pages still need a connection and show a clear offline message instead of an empty screen. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
+- **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Error boundaries wrap the app and each page so one broken screen cannot take the whole app down, and navigating away resets the error. Each page sets its own tab title.
 - **Auth.** Email sign-up and sign-in, forgot-password flow, resend-confirmation flow.
 
 ---
@@ -33,6 +33,7 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 | Backend | Supabase (Postgres + Auth + Row Level Security + RPC functions) |
 | Recipe data | Self-hosted in our own `recipes` table, seeded from [TheMealDB](https://www.themealdb.com/) (free, ~320 recipes), [Food.com via Hugging Face](https://huggingface.co/datasets/AkashPS11/recipes_data_food.com) (MIT licensed, 522k+ recipes with real nutrition data), and 50 hand-validated Iranian recipes |
 | PWA | `vite-plugin-pwa` (Workbox): web manifest, service worker, precached app shell |
+| Testing | Vitest + Testing Library (unit & component tests), Playwright (end-to-end against the built app with a mock backend) |
 | Hosting | Vercel, auto-deploys from `main` |
 | Type | Young Serif (headings) and Albert Sans (text), loaded from Google Fonts |
 | Affiliate links | Instacart + Amazon search links, per ingredient, configurable |
@@ -59,7 +60,7 @@ Configured in `vite.config.js`; the service worker is generated at build time an
 
 - **Cached:** the app shell (HTML, JavaScript, CSS, icons), plus the Google Fonts files after the first visit, so the app opens offline.
 - **Deliberately not cached:** Supabase responses (stale or per-user data is worse than none) and recipe photos hosted elsewhere. Offline, photos show the illustrated placeholder.
-- **Offline behaviour:** a bar explains the state, and pages that would otherwise say "nothing here yet" say "You're offline" instead. Data requests fail immediately while the browser is offline rather than retrying for several seconds (see `offlineAwareFetch` in `src/lib/supabase.js`); sign-in and session refresh are left alone so being offline never signs anyone out.
+- **Offline behaviour:** offline viewing and editing covers **fridge and pantry staples only**. Your last saved fridge and staples are cached per user in `localStorage`; changes made offline are queued and replayed in order when you reconnect, using browser-generated UUIDs so retries cannot create duplicates. Signing out clears cached offline data and asks before discarding unsynced changes. Other pages (recipes, saved recipes, planner, history, profile) still need a connection and show "You’re offline" instead of an empty screen. Data requests fail immediately while the browser is offline rather than retrying for several seconds (see `offlineAwareFetch` in `src/lib/supabase.js`); sign-in and session refresh are left alone so being offline never signs anyone out.
 - **Updates:** a new deploy installs in the background and shows an "update ready" toast; reloading applies it.
 - **Installing:** Chrome, Edge and Android offer an Install button on the Profile page; on iPhone and iPad the Profile page explains Share, then Add to Home Screen.
 - **On Vercel:** `vercel.json` serves `sw.js` and the manifest uncached so updates are picked up promptly.
@@ -175,7 +176,17 @@ npm install
 npm run dev
 ```
 
-### 6. Other environment variables (optional)
+### 6. Run tests
+
+```bash
+npm test                                               # 221 Vitest unit & component tests
+npm run test:e2e                                       # Playwright e2e against the built app
+PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run test:e2e   # if using a preinstalled Chromium
+```
+
+All automated tests use an in-memory mock backend (`e2e/support/backend.js` and Vitest mocks), not live Supabase data.
+
+### 7. Other environment variables (optional)
 
 These only control the affiliate "buy ingredients" links (set them in `.env.local` or on your host):
 
@@ -186,7 +197,7 @@ VITE_AMAZON_AFFILIATE_TAG=
 VITE_WALMART_AFFILIATE_ID=
 ```
 
-### 7. Deploy to Vercel
+### 8. Deploy to Vercel
 
 Import this repo and deploy. To use your own Supabase project or affiliate tracking, set the variables above in **Project Settings → Environment Variables**. `vercel.json` already handles SPA routing (rewrites all paths to `index.html`).
 
@@ -210,14 +221,19 @@ src/
 │   ├── profile/     # Profile and settings, account deletion
 │   ├── layout/      # Navbar (masthead + mobile tab bar), PageHeader (portal colour band)
 │   └── ui/          # Button, Input, Toast, Produce (illustrations), glyphs, autocomplete, buy button,
-│                    #   OfflineBanner, OfflineNotice, PwaUpdater, ConfigMissing
+│                    #   ErrorBoundary, OfflineBanner, OfflineNotice, SyncNotifier, PwaUpdater, ConfigMissing
 ├── hooks/           # One hook per data domain (useFridge, usePantry, useMealPlan, ...) plus
 │                    #   useDialog, useDeferredDelete (undo), useBackToClose, usePageTitle,
-│                    #   useOnlineStatus, useInstallPrompt
+│                    #   useOnlineStatus, useSyncManager, useSyncStatus, useInstallPrompt
 ├── lib/
 │   ├── supabaseConfig.js    # Reads the Supabase URL and anon key from env vars
 │   ├── installPrompt.js     # Captures the browser's install event at startup
 │   ├── supabase.js          # All Supabase queries in one place
+│   ├── fridgePlan.js        # Shared add/merge logic used online and offline
+│   ├── outbox.js            # Per-user localStorage cache and offline operation queue
+│   ├── syncEngine.js        # Ordered queue replay engine with retry/conflict rules
+│   ├── syncApi.js           # Supabase adapter used by syncEngine
+│   ├── signOut.js           # Clears offline data on sign-out and warns if unsynced changes exist
 │   ├── recipeDb.js          # Recipe search/match/sort logic + ingredient normalization
 │   ├── recipeEngine.js      # Thin public API over recipeDb
 │   ├── cookUtils.js         # Unit conversion + deduction planning for "Cook It"
@@ -231,11 +247,15 @@ src/
 │   ├── hues.js              # Per-section colour map
 │   ├── fridgeConstants.js   # Categories and units
 │   └── produceMap.js        # Ingredient name -> illustration
+├── test/            # Vitest setup
 ├── App.jsx
 ├── index.css                # Design tokens
 └── main.jsx
+e2e/                 # Playwright end-to-end specs + in-memory Supabase mock backend
 public/                      # favicon.svg and the app icons (192, 512, maskable, Apple touch)
 vite.config.js               # Vite + Tailwind + PWA (manifest, service worker rules)
+vitest.config.js             # Vitest unit/component test config
+playwright.config.js         # Playwright e2e test config
 scripts/
 ├── seed-mealdb.js           # TheMealDB seed (quick start, ~320 recipes)
 ├── import-foodcom.py        # Food.com import (recommended, 522k+ recipes + nutrition)
@@ -250,10 +270,9 @@ supabase_*.sql               # Migrations, run in the order listed above
 ## Known limitations
 
 - Recipe count and nutrition data depend on which seed you run. TheMealDB alone (~320 recipes, no nutrition) is enough to demo but not for daily use; `scripts/import-foodcom.py` (522k+ recipes, real nutrition on the majority) is the recommended source for a real deployment. See "Seed the recipe database" above.
-- Offline support covers the app shell, not your data: you can open Forage with no connection, but your fridge, recipes and plan load only when you are online, and changes cannot be saved offline. Queuing changes while offline is not built.
-- No error boundaries around page components.
-- There is no automated test suite in the repo yet.
-- `npm run lint` reports a number of existing errors, mostly the React Hooks rules about setting state inside effects.
+- Offline viewing and editing covers **fridge and pantry staples only**: you can open Forage with no connection and edit your fridge and staples (changes queue and sync on reconnect), but recipes, saved recipes, planner, history and profile still load only when you are online.
+- Automated tests (Vitest + Playwright) run against an in-memory mock backend, not real Supabase data, and have not been run on a real phone or iOS.
+- `npm run lint` reports 27 existing errors in `src/`, mostly the React Hooks rules about setting state inside effects.
 - Fonts load from Google Fonts at runtime, so the app needs internet access to render them.
 - The AI-generated Iranian recipes have no photos; they show illustrated placeholders.
 - Affiliate links open a single-item search per ingredient (platforms don't allow multi-item cart deep-linking without an approved Shoppable/Partner API).
@@ -282,10 +301,7 @@ supabase_*.sql               # Migrations, run in the order listed above
 - [x] Multi-week meal planning: browse any week, schedule up to 12 weeks ahead, copy a week, shopping list covers upcoming weeks
 - [x] PWA / offline support: installable, app shell works offline, clear offline states, update prompt
 - [x] Supabase configuration moved to environment variables
-
-### Ideas, not started
-
-- Queue changes made while offline and sync them when the connection returns
-- Automated tests in the repo (browser checks were used during development but are not committed)
-- Error boundaries around pages
-- Update the dependencies flagged by `npm audit` (Vite, React Router, PostCSS and their sub-dependencies)
+- [x] Offline viewing, editing and reconnect sync queue for fridge and pantry staples
+- [x] Error boundaries around the app and each page (resetting on navigation)
+- [x] Automated unit, component and end-to-end tests (`npm test`, `npm run test:e2e`)
+- [x] Dependency updates from `npm audit`
