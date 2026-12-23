@@ -86,24 +86,19 @@ export const countRecipesInDb = async () => {
 
 // ─── Search ───────────────────────────────────────────────────────────────────
 
-export const findRecipesInDb = async (ingredients, filters = {}, limit = 20) => {
-  const { data, error } = await supabase.rpc('search_by_ingredients', {
-    p_ingredients: ingredients.map(i => normalizeIngredient(i.trim())).filter(Boolean),
-    p_limit:       limit * 2, // fetch extra so we can quality-filter client-side
-    p_diet:        filters.diet    ? filters.diet.toLowerCase() : null,
-    // Not passing p_max_time to the RPC — the DB's cook_time column is
-    // always null (TheMealDB doesn't supply it), so the SQL-side filter
-    // has nothing real to compare against and is effectively a no-op.
-    // The time filter is applied below instead, against the estimated
-    // readyInMinutes computed in dbRowToRecipe — the same number shown
-    // on the card and used by the "Quickest" sort, so filter/sort/display
-    // all agree.
-  })
+export const RECIPE_PAGE_SIZE = 24
 
-  if (error) throw new Error(`DB search failed: ${error.message}`)
+// Flips to false if the deployed Supabase function does not have p_offset yet
+// (before supabase_step22_recipe_pagination.sql is run).
+let rpcSupportsOffset = true
 
+function isMissingOffsetParam(error) {
+  return error?.code === 'PGRST202' || /p_offset|could not find the function/i.test(error?.message ?? '')
+}
+
+function shapeAndFilter(rows, ingredients, filters) {
   // Transform first (computes client-side match counts + time estimate).
-  let allRecipes = (data ?? []).map(row => dbRowToRecipe(row, ingredients))
+  let allRecipes = (rows ?? []).map(row => dbRowToRecipe(row, ingredients))
 
   // Apply the time filter here, client-side, using the same estimated value.
   if (filters.maxTime) {
@@ -113,15 +108,69 @@ export const findRecipesInDb = async (ingredients, filters = {}, limit = 20) => 
 
   // Exclude quality_score=0 recipes (no instructions AND few ingredients)
   // unless they still have a high match — in that case, show them but at the end.
-  const goodRecipes  = allRecipes.filter(r => (r._qualityScore ?? 1) >= 1)
-  const poorRecipes  = allRecipes.filter(r => (r._qualityScore ?? 1) === 0)
+  const goodRecipes = allRecipes.filter(r => (r._qualityScore ?? 1) >= 1)
+  const poorRecipes = allRecipes.filter(r => (r._qualityScore ?? 1) === 0)
 
-  const sorted = [
+  return [
     ...goodRecipes.sort((a, b) => _clientSortFn(a, b, filters.sort)),
     ...poorRecipes.sort((a, b) => _clientSortFn(a, b, filters.sort)),
   ]
+}
 
-  return sorted.slice(0, limit)
+export const findRecipesInDb = async (ingredients, filters = {}, limitOrOptions = RECIPE_PAGE_SIZE) => {
+  const { limit = RECIPE_PAGE_SIZE, offset = 0 } = typeof limitOrOptions === 'number'
+    ? { limit: limitOrOptions, offset: 0 }
+    : (limitOrOptions ?? {})
+
+  const pIngredients = ingredients.map(i => normalizeIngredient(i.trim())).filter(Boolean)
+  const pDiet = filters.diet ? filters.diet.toLowerCase() : null
+
+  // Not passing p_max_time to the RPC — the DB's cook_time column is
+  // often null (TheMealDB doesn't supply it), so the time filter is applied
+  // client-side against the same estimate shown on each card.
+  let data
+  let error
+  let usedOffset = rpcSupportsOffset
+
+  if (usedOffset) {
+    ;({ data, error } = await supabase.rpc('search_by_ingredients', {
+      p_ingredients: pIngredients,
+      p_limit:       limit,
+      p_diet:        pDiet,
+      p_offset:      offset,
+    }))
+    if (error && isMissingOffsetParam(error)) {
+      rpcSupportsOffset = false
+      usedOffset = false
+      error = null
+    }
+  }
+
+  if (!usedOffset) {
+    const askLimit = offset + limit
+    ;({ data, error } = await supabase.rpc('search_by_ingredients', {
+      p_ingredients: pIngredients,
+      p_limit:       askLimit,
+      p_diet:        pDiet,
+    }))
+    if (error) throw new Error(`DB search failed: ${error.message}`)
+    const rawRows = data ?? []
+    const pageRows = rawRows.slice(offset)
+    return {
+      recipes:    shapeAndFilter(pageRows, ingredients, filters),
+      hasMore:    rawRows.length >= askLimit,
+      nextOffset: rawRows.length,
+    }
+  }
+
+  if (error) throw new Error(`DB search failed: ${error.message}`)
+
+  const rawRows = data ?? []
+  return {
+    recipes:    shapeAndFilter(rawRows, ingredients, filters),
+    hasMore:    rawRows.length >= limit,
+    nextOffset: offset + rawRows.length,
+  }
 }
 
 // ─── Detail ───────────────────────────────────────────────────────────────────

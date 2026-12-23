@@ -176,8 +176,15 @@ async function handle(route, backend) {
       if (method === 'DELETE') { backend.plan = backend.plan.filter(r => String(r.id) !== idFilter); return route.fulfill({ status: 204, body: '' }) }
       break
     }
-    case 'rpc/search_by_ingredients':
-      return json(route, backend.recipes.map(searchRow))
+    case 'rpc/search_by_ingredients': {
+      const diet = body?.p_diet ? String(body.p_diet).toLowerCase() : null
+      const offset = Math.max(0, Number(body?.p_offset ?? 0))
+      const limit = body?.p_limit != null ? Math.max(1, Number(body.p_limit)) : backend.recipes.length
+      const matched = diet
+        ? backend.recipes.filter(r => (r.diets ?? []).map(d => d.toLowerCase()).includes(diet))
+        : backend.recipes
+      return json(route, matched.slice(offset, offset + limit).map(searchRow))
+    }
     default:
   }
   return json(route, [])

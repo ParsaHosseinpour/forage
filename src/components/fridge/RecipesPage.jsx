@@ -7,7 +7,7 @@ import { usePantry } from '../../hooks/usePantry'
 import { useCookHistory } from '../../hooks/useCookHistory'
 import { useMealPlan, weekPhrase } from '../../hooks/useMealPlan'
 import { useToast } from '../ui/toastContext'
-import { findRecipes } from '../../lib/recipeEngine'
+import { findRecipes, RECIPE_PAGE_SIZE } from '../../lib/recipeEngine'
 import RecipeCard, { RecipeCardSkeleton } from '../recipes/RecipeCard'
 import RecipeDetail from '../recipes/RecipeDetail'
 import FilterBar from '../recipes/FilterBar'
@@ -73,11 +73,14 @@ export default function RecipesPage({ user }) {
   const navigate = useNavigate()
   const toast    = useToast()
 
-  const [recipes, setRecipes]         = useState([])
-  const [loading, setLoading]         = useState(false)
-  const [initialDone, setInitialDone] = useState(false)
-  const [error, setError]             = useState('')
-  const [selected, setSelected]       = useState(() => location.state?.cookAgain ?? null)
+  const [recipes, setRecipes]             = useState([])
+  const [hasMore, setHasMore]             = useState(false)
+  const [loading, setLoading]             = useState(false)
+  const [loadingMore, setLoadingMore]     = useState(false)
+  const [loadMoreError, setLoadMoreError] = useState('')
+  const [initialDone, setInitialDone]     = useState(false)
+  const [error, setError]                 = useState('')
+  const [selected, setSelected]           = useState(() => location.state?.cookAgain ?? null)
   useBackToClose(!!selected, () => setSelected(null))
   const prefs        = getPrefs(user)
   const startFilters = { ...DEFAULT_FILTERS, diet: prefs.defaultDiet }
@@ -100,27 +103,59 @@ export default function RecipesPage({ user }) {
   const visibleChips = showAllChips || !collapsible ? chips : chips.slice(0, CHIP_LIMIT)
   const hiddenChipCount = chips.length - visibleChips.length
 
-  // BUG 1 FIX: track whether we've already fired the initial search.
-  // The old effect only depended on fridgeLoading, so when pantry arrived
-  // async after fridge it didn't re-fire — ingredients were stale/incomplete.
-  // Solution: fire search once both fridgeLoading AND pantryLoading are false.
-  const hasSearched = useRef(false)
-  const mountedRef  = useRef(true)
+  const hasSearched    = useRef(false)
+  const mountedRef     = useRef(true)
+  const sentinelRef    = useRef(null)
+  const loadingMoreRef = useRef(false)
+  const queryRef       = useRef({ ingredients: [], filters: startFilters, nextOffset: 0, hasMore: false, gen: 0 })
+
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
 
+  // Fetch up to 3 pages in one go when a client-side maxTime filter hides an
+  // entire batch, so the grid does not look stuck empty while matches remain.
+  const fetchBatch = useCallback(async (ing, activeFilters, startOffset, existingIds) => {
+    let offset = startOffset
+    let more = true
+    const collected = []
+    const seen = new Set(existingIds)
+    let tries = 0
+
+    while (more && collected.length === 0 && tries < 3) {
+      const res = await findRecipes(ing, activeFilters, { limit: RECIPE_PAGE_SIZE, offset })
+      tries += 1
+      offset = res.nextOffset
+      more = res.hasMore
+      for (const r of res.recipes) {
+        if (!seen.has(r.id)) {
+          seen.add(r.id)
+          collected.push(r)
+        }
+      }
+    }
+    return { added: collected, hasMore: more, nextOffset: offset }
+  }, [])
+
   const search = useCallback(async (activeFilters, ingredients) => {
     const ing = ingredients ?? allIngredients
     if (ing.length < 1) return
+    const gen = queryRef.current.gen + 1
+    queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset: 0, hasMore: false, gen }
+    loadingMoreRef.current = false
     setLoading(true)
+    setLoadingMore(false)
+    setLoadMoreError('')
     setError('')
     setSelected(null)
     try {
-      const { recipes: results } = await findRecipes(ing, activeFilters)
-      setRecipes(results)
-      if (results.length === 0) {
+      const { added, hasMore: more, nextOffset } = await fetchBatch(ing, activeFilters, 0, [])
+      if (!mountedRef.current || queryRef.current.gen !== gen) return
+      queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset, hasMore: more, gen }
+      setRecipes(added)
+      setHasMore(more)
+      if (added.length === 0 && !more) {
         toast({
           type: 'info',
           message: 'No recipes matched. Try adding more ingredients or loosening filters.',
@@ -128,11 +163,38 @@ export default function RecipesPage({ user }) {
         })
       }
     } catch (err) {
-      setError(err.message)
+      if (mountedRef.current && queryRef.current.gen === gen) setError(err.message)
     } finally {
-      setLoading(false)
+      if (mountedRef.current && queryRef.current.gen === gen) setLoading(false)
     }
-  }, [allIngredients.join(',')]) // eslint-disable-line
+  }, [allIngredients.join(','), fetchBatch]) // eslint-disable-line
+
+  const loadMore = useCallback(async () => {
+    const q = queryRef.current
+    if (loadingMoreRef.current || !q.hasMore || q.ingredients.length < 1) return
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    setLoadMoreError('')
+    try {
+      const existingIds = recipes.map(r => r.id)
+      const { added, hasMore: more, nextOffset } = await fetchBatch(q.ingredients, q.filters, q.nextOffset, existingIds)
+      if (!mountedRef.current || queryRef.current.gen !== q.gen) return
+      queryRef.current = { ...q, nextOffset, hasMore: more }
+      setRecipes(prev => {
+        const seen = new Set(prev.map(r => r.id))
+        const fresh = added.filter(r => !seen.has(r.id))
+        return fresh.length ? [...prev, ...fresh] : prev
+      })
+      setHasMore(more)
+    } catch (err) {
+      if (mountedRef.current && queryRef.current.gen === q.gen) setLoadMoreError(err.message)
+    } finally {
+      if (mountedRef.current && queryRef.current.gen === q.gen) {
+        loadingMoreRef.current = false
+        setLoadingMore(false)
+      }
+    }
+  }, [fetchBatch, recipes])
 
   // Initial search — waits for BOTH fridge AND pantry to finish loading
   useEffect(() => {
@@ -141,11 +203,18 @@ export default function RecipesPage({ user }) {
     if (allIngredients.length < 1) return              // nothing to search
 
     hasSearched.current = true
-    findRecipes(allIngredients, startFilters)
-      .then(({ recipes: results }) => {
-        if (!mountedRef.current) return
-        setRecipes(results)
-        if (results.length === 0) {
+    const gen = queryRef.current.gen + 1
+    const ing = [...allIngredients]
+    const activeFilters = { ...startFilters }
+    queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset: 0, hasMore: false, gen }
+
+    fetchBatch(ing, activeFilters, 0, [])
+      .then(({ added, hasMore: more, nextOffset }) => {
+        if (!mountedRef.current || queryRef.current.gen !== gen) return
+        queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset, hasMore: more, gen }
+        setRecipes(added)
+        setHasMore(more)
+        if (added.length === 0 && !more) {
           toast({
             type: 'info',
             message: 'No recipes matched. Try adding more ingredients or loosening filters.',
@@ -154,12 +223,27 @@ export default function RecipesPage({ user }) {
         }
       })
       .catch(err => {
-        if (mountedRef.current) setError(err.message)
+        if (mountedRef.current && queryRef.current.gen === gen) setError(err.message)
       })
       .finally(() => {
-        if (mountedRef.current) setInitialDone(true)
+        if (mountedRef.current && queryRef.current.gen === gen) setInitialDone(true)
       })
   }) // intentionally no dep array — runs after every render until hasSearched fires
+
+  // Auto-load the next batch when the user scrolls near the bottom.
+  useEffect(() => {
+    if (!hasMore || loadingMore || loadMoreError || showLoading || selected) return undefined
+    const node = sentinelRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(e => e.isIntersecting)) loadMore()
+      },
+      { rootMargin: '400px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMore, loadingMore, loadMoreError, showLoading, selected, loadMore])
 
   // Cook Again — clear navigation state after initialising `selected`
   useEffect(() => {
@@ -324,30 +408,77 @@ export default function RecipesPage({ user }) {
 
       {/* Recipe grid */}
       {!showLoading && !selected && recipes.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 fade-in">
-          {recipes.map(recipe => (
-            <RecipeCard
-              key={recipe.id}
-              recipe={recipe}
-              onClick={setSelected}
-              isSaved={isSaved(recipe.id)}
-              onSave={() => handleSave(recipe)}
-            />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 fade-in">
+            {recipes.map(recipe => (
+              <RecipeCard
+                key={recipe.id}
+                recipe={recipe}
+                onClick={setSelected}
+                isSaved={isSaved(recipe.id)}
+                onSave={() => handleSave(recipe)}
+              />
+            ))}
+          </div>
+
+          <div ref={sentinelRef} aria-hidden="true" className="h-px" />
+
+          <div className="pt-10 pb-4 flex flex-col items-center gap-3 text-center">
+            {loadMoreError ? (
+              <>
+                <p className="text-sm" style={{ color: 'var(--danger)' }}>
+                  Could not load more recipes: {loadMoreError}
+                </p>
+                <Button variant="secondary" onClick={loadMore}>Try again</Button>
+              </>
+            ) : hasMore ? (
+              <>
+                <p className="text-sm tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                  Showing {recipes.length} recipe{recipes.length !== 1 ? 's' : ''}
+                </p>
+                <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
+                  {loadingMore ? 'Loading more…' : 'Show more recipes'}
+                </Button>
+              </>
+            ) : recipes.length > RECIPE_PAGE_SIZE ? (
+              <>
+                <p className="text-sm tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                  That’s all {recipes.length} matching recipes.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                  className="text-sm font-semibold underline underline-offset-4"
+                  style={{ color: 'var(--brand)' }}
+                >
+                  Back to top
+                </button>
+              </>
+            ) : null}
+          </div>
+        </>
       )}
 
-      {/* No results */}
+      {/* No results (or filtered out by maxTime while more pages exist) */}
       {!showLoading && !selected && recipes.length === 0 && !tooFewIngredients && !error && (
         <div className="text-center py-24 fade-in">
           <IconTile art="Lemon" />
-          <h2 className="text-2xl mb-2">No recipes match</h2>
+          <h2 className="text-2xl mb-2">{hasMore ? 'None found in this batch' : 'No recipes match'}</h2>
           <p className="text-[15px] mb-6" style={{ color: 'var(--ink-muted)' }}>
-            Clear a filter or add more ingredients to your fridge.
+            {hasMore
+              ? 'Keep searching deeper, or loosen your filters.'
+              : 'Clear a filter or add more ingredients to your fridge.'}
           </p>
-          <Button variant="secondary" onClick={() => handleFiltersChange(DEFAULT_FILTERS)}>
-            Clear all filters
-          </Button>
+          <div className="flex flex-wrap justify-center gap-3">
+            {hasMore && (
+              <Button loading={loadingMore} onClick={loadMore}>
+                Search more recipes
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => handleFiltersChange(DEFAULT_FILTERS)}>
+              Clear all filters
+            </Button>
+          </div>
         </div>
       )}
     </div>

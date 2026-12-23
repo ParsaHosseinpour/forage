@@ -91,6 +91,7 @@ supabase_step18_migration.sql       # nutrition columns (required before scripts
 supabase_step19_migration.sql       # fix search_by_ingredients statement timeout on large recipe tables
 supabase_step20_migration.sql       # OPTIONAL one-off cleanup, see note below
 supabase_step21_delete_account.sql  # delete_my_account() RPC, required for "Delete account"
+supabase_step22_recipe_pagination.sql # adds p_offset pagination to search_by_ingredients()
 ```
 
 > The three ingredient-normalization files all define the same `normalize_ingredient()` function. They were iterated on in the same pass and are all safe to run (`create or replace`), but `supabase_step15_migration.sql` is the authoritative final version.

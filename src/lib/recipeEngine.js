@@ -5,16 +5,18 @@
  * Supabase `recipes` table. Spoonacular is gone.
  */
 
-import { findRecipesInDb, getRecipeFromDb } from './recipeDb'
+import { findRecipesInDb, getRecipeFromDb, RECIPE_PAGE_SIZE } from './recipeDb'
+
+export { RECIPE_PAGE_SIZE }
 
 /**
- * Find recipes matching fridge ingredients.
+ * Find recipes matching fridge ingredients, one page at a time.
  *
- * @returns {{ recipes: Recipe[], fromDb: true }}
+ * @returns {{ recipes: Recipe[], hasMore: boolean, nextOffset: number, fromDb: true }}
  */
-export async function findRecipes(ingredients, filters = {}, limit = 20) {
-  const recipes = await findRecipesInDb(ingredients, filters, limit)
-  return { recipes, fromDb: true, fromMock: false }
+export async function findRecipes(ingredients, filters = {}, limitOrOptions = RECIPE_PAGE_SIZE) {
+  const { recipes, hasMore, nextOffset } = await findRecipesInDb(ingredients, filters, limitOrOptions)
+  return { recipes, hasMore, nextOffset, fromDb: true, fromMock: false }
 }
 
 /**
