@@ -2,7 +2,7 @@
 
 Log what's in your fridge, find recipes you can actually cook with it, close the loop by deducting what you used, and keep a running history of every meal. A zero-cost, fully self-hosted MVP: no external recipe API, no daily rate limits.
 
-**Live:** https://forage-sooty-six.vercel.app
+**Live:** https://forages.cv
 
 ---
 
@@ -93,6 +93,7 @@ supabase_step20_migration.sql       # OPTIONAL one-off cleanup, see note below
 supabase_step21_delete_account.sql  # delete_my_account() RPC, required for "Delete account"
 supabase_step22_recipe_pagination.sql # adds p_offset pagination to search_by_ingredients()
 supabase_step23_recipe_ranking_and_images.sql # ranks by match ratio, excludes imageless recipes, re-grants execute (supersedes step 22)
+supabase_step24_security_hardening.sql # pins function search_path, revokes trigger RPC execute, hardens RLS & initPlan
 ```
 
 > The three ingredient-normalization files all define the same `normalize_ingredient()` function. They were iterated on in the same pass and are all safe to run (`create or replace`), but `supabase_step15_migration.sql` is the authoritative final version.
