@@ -151,9 +151,10 @@ The final summary printout breaks down exactly why recipes were rejected (no ima
 python3 scripts/validate-ai-recipes.py                                   # checks schema, duplicates, units, nutrition
 pip install supabase
 SUPABASE_SERVICE_KEY=your_service_role_key python3 scripts/import-ai-iranian.py   # add --dry-run to preview
+SUPABASE_SERVICE_KEY=your_service_role_key python3 scripts/upload-iranian-images.py --dir /path/to/persian-recipe-images   # uploads ai-iranian-NNN.webp and sets image_url
 ```
 
-The recipes live in `scripts/data/iranian-recipes-batch1.json` and `batch2.json`, generated with structured `{quantity, unit, name}` ingredients so no free-text parsing is needed. They have no photos yet and are tagged `source='ai-generated'` so they are easy to find and add images to later.
+The recipes live in `scripts/data/iranian-recipes-batch1.json` and `batch2.json`, generated with structured `{quantity, unit, name}` ingredients so no free-text parsing is needed. They are tagged `source='ai-generated'`; rows without `image_url` are hidden from search results (step 23) until photos are uploaded.
 
 The scripts take the project URL from `SUPABASE_URL`, `VITE_SUPABASE_URL` or the repo's `.env` (so they work with no extra setup), and the service-role key from `SUPABASE_SERVICE_KEY` in your shell.
 
@@ -264,6 +265,7 @@ scripts/
 ├── import-foodcom.py        # Food.com import (recommended, 522k+ recipes + nutrition)
 ├── validate-ai-recipes.py   # Checks the AI-generated recipe batches before import
 ├── import-ai-iranian.py     # Imports the 50 validated Iranian recipes
+├── upload-iranian-images.py # Uploads ai-iranian-NNN.webp to Supabase Storage and updates image_url
 └── data/                    # iranian-recipes-batch1.json, batch2.json
 supabase_*.sql               # Migrations, run in the order listed above
 ```
@@ -277,7 +279,7 @@ supabase_*.sql               # Migrations, run in the order listed above
 - Automated tests (Vitest + Playwright) run against an in-memory mock backend, not real Supabase data, and have not been run on a real phone or iOS.
 - `npm run lint` passes with 0 errors and 0 warnings.
 - Fonts load from Google Fonts at runtime (when enabled in Cookie settings), so the app needs internet access to render them before they are cached.
-- The AI-generated Iranian recipes have no photos; they show illustrated placeholders.
+- Any AI-generated Iranian recipe without an uploaded `image_url` is hidden from search results (step 23) until its photo is uploaded with `scripts/upload-iranian-images.py`.
 - Affiliate links open a single-item search per ingredient (platforms don't allow multi-item cart deep-linking without an approved Shoppable/Partner API).
 - Food.com's `CookTime` field sometimes bundles passive time (freezing, marinating) with active cooking, with no way to separate them at the data level. `scripts/import-foodcom.py` clamps anything over 4 hours to null rather than show a misleading "1440 min" badge, so a small number of recipes show no time estimate.
 
