@@ -90,18 +90,28 @@ export function usePlannedMeals(userId, weeks = 2) {
 export function useMealPlan(userId, weekOffset = 0) {
   const weekStart = useMemo(() => shiftWeek(getMondayOf(), weekOffset * 7), [weekOffset])
 
-  const [slots,   setSlots]   = useState([])
-  const [loading, setLoading] = useState(true)
+  const [slots,     setSlots]     = useState([])
+  const [loadedKey, setLoadedKey] = useState(null)
+  const currentKey = `${userId}:${weekStart}`
+  const loading = Boolean(userId) && loadedKey !== currentKey
 
   const load = useCallback(async () => {
-    if (!userId) { setLoading(false); return }
-    setLoading(true)
+    if (!userId) return
     const { data, error } = await getMealPlan(userId, weekStart)
     if (!error) setSlots(data ?? [])
-    setLoading(false)
+    setLoadedKey(`${userId}:${weekStart}`)
   }, [userId, weekStart])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (!userId) return undefined
+    let cancelled = false
+    getMealPlan(userId, weekStart).then(({ data, error }) => {
+      if (cancelled) return
+      if (!error) setSlots(data ?? [])
+      setLoadedKey(`${userId}:${weekStart}`)
+    })
+    return () => { cancelled = true }
+  }, [userId, weekStart])
 
   // `extraWeeks` adds to a week other than the one being viewed (0 = same).
   const addSlot = useCallback(async (slotDay, slotType, recipe, extraWeeks = 0) => {

@@ -16,14 +16,17 @@ import {
  */
 export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantryStaples = [], scheduledRecipes = []) {
   const [checked, setChecked] = useState(new Set())
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(userId))
 
   useEffect(() => {
-    if (!userId) { setLoading(false); return }
+    if (!userId) return undefined
+    let cancelled = false
     getShoppingChecks(userId).then(set => {
+      if (cancelled) return
       setChecked(set)
       setLoading(false)
     })
+    return () => { cancelled = true }
   }, [userId])
 
   // Normalised fridge name set (actual fridge rows)

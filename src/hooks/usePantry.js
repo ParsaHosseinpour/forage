@@ -40,7 +40,20 @@ export function usePantry(userId) {
     setLoading(false)
   }, [userId])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (!userId) return undefined
+    let cancelled = false
+    getPantryStaples(userId).then(({ data, error }) => {
+      if (cancelled) return
+      if (!error) {                       // a failed read keeps what we have, it does not mean "no staples"
+        const list = toArray(data)
+        setSnapshot(list)
+        writeCache(userId, 'pantry', list)
+      }
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [userId])
 
   useEffect(() => {
     window.addEventListener('online', load)

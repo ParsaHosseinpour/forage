@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
-import { useToast } from './Toast'
+import { useToast } from './toastContext'
 
 /**
  * Registers the service worker (production builds only) and tells people when

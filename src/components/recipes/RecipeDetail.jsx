@@ -68,18 +68,19 @@ export default function RecipeDetail({
   onCook,
   onSchedule,
 }) {
-  const [detail, setDetail]                 = useState(null)
-  const [loading, setLoading]               = useState(true)
-  const [error, setError]                   = useState('')
+  const [result, setResult]                 = useState({ id: null, detail: null, error: '', servings: null })
   const [showCookModal, setShowCookModal]   = useState(false)
   const [showScheduleModal, setShowScheduleModal] = useState(false)
-  const [servings, setServings]             = useState(null)  // null = uninitialized
+  const [servingsOverride, setServingsOverride]   = useState({ id: null, value: null })
+
+  const loading  = result.id !== recipe.id
+  const detail   = loading ? null : result.detail
+  const error    = loading ? '' : result.error
+  const servings = servingsOverride.id === recipe.id ? servingsOverride.value : (loading ? null : result.servings)
+  const setServings = (val) => setServingsOverride({ id: recipe.id, value: val })
 
   useEffect(() => {
-    setLoading(true)
-    setError('')
-    setServings(null)
-
+    let cancelled = false
     // If recipe already has full detail (DB source with extendedIngredients), skip round-trip
     const hasDetail = recipe._source === 'db' && recipe.extendedIngredients?.length > 0
     const fetch = hasDetail
@@ -88,14 +89,17 @@ export default function RecipeDetail({
 
     fetch
       .then(({ detail: d }) => {
-        setDetail(d)
-        setServings(d?.servings || recipe.servings || 4)
+        if (!cancelled) {
+          setResult({ id: recipe.id, detail: d, error: '', servings: d?.servings || recipe.servings || 4 })
+        }
       })
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false))
+      .catch(e => {
+        if (!cancelled) setResult({ id: recipe.id, detail: null, error: e.message, servings: null })
+      })
 
     window.scrollTo({ top: 0, behavior: 'smooth' })
-  }, [recipe.id])
+    return () => { cancelled = true }
+  }, [recipe])
 
   const defaultServings  = detail?.servings || recipe.servings || 4
   const currentServings  = globalServings ?? servings ?? defaultServings

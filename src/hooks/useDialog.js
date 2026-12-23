@@ -13,7 +13,7 @@ const FOCUSABLE = [
 export function useDialog(onClose) {
   const ref = useRef(null)
   const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  useEffect(() => { closeRef.current = onClose }, [onClose])
 
   useEffect(() => {
     const root = ref.current

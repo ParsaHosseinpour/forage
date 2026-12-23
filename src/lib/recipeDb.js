@@ -238,7 +238,7 @@ export function refreshRecipeMatch(recipe, currentFridgeIngredients) {
 
 // ─── Line parser ──────────────────────────────────────────────────────────────
 
-const UNIT_RE = /^([\d½¼¾⅓⅔⅛.\/\s]+)\s*(kg|g|ml|l|L|oz|lb|cups?|tbsps?|tsps?|tsp|pieces?|bunches?|cloves?|slices?|cans?|handfuls?|pinch(?:es)?|fl\s*oz)\b\s*/i
+const UNIT_RE = /^([\d½¼¾⅓⅔⅛./\s]+)\s*(kg|g|ml|l|L|oz|lb|cups?|tbsps?|tsps?|tsp|pieces?|bunches?|cloves?|slices?|cans?|handfuls?|pinch(?:es)?|fl\s*oz)\b\s*/i
 const NOISE_PREFIX = /^(of|the|a|an|some|into|for|with|about)\s+/gi
 
 function _parseLine(line) {

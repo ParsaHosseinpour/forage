@@ -3,7 +3,7 @@ import { render, act } from '@testing-library/react'
 
 const toast = vi.fn()
 let droppedCallback
-vi.mock('./Toast', () => ({ useToast: () => toast }))
+vi.mock('./toastContext', () => ({ useToast: () => toast }))
 vi.mock('../../lib/syncEngine', () => ({
   onSyncDropped: (cb) => { droppedCallback = cb; return () => { droppedCallback = null } },
 }))

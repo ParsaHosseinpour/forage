@@ -9,7 +9,7 @@ import {
 export function useSavedRecipes(userId) {
   const [saved, setSaved]       = useState([])       // full recipe rows
   const [savedIds, setSavedIds] = useState(new Set()) // quick lookup set
-  const [loading, setLoading]   = useState(true)
+  const [loading, setLoading]   = useState(Boolean(userId))
 
   const load = useCallback(async () => {
     if (!userId) return
@@ -23,7 +23,20 @@ export function useSavedRecipes(userId) {
     setLoading(false)
   }, [userId])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (!userId) return undefined
+    let cancelled = false
+    Promise.all([
+      getSavedRecipes(userId),
+      getSavedIds(userId),
+    ]).then(([{ data: rows }, ids]) => {
+      if (cancelled) return
+      setSaved(rows ?? [])
+      setSavedIds(ids)
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [userId])
 
   const toggle = async (recipe) => {
     const id = recipe.id

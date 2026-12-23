@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useToast } from './Toast'
+import { useToast } from './toastContext'
 import { onSyncDropped } from '../../lib/syncEngine'
 import { SYNCED_EVENT } from '../../hooks/useSyncManager'
 

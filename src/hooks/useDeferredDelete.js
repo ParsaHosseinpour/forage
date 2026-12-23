@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
-import { useToast } from '../components/ui/Toast'
+import { useToast } from '../components/ui/toastContext'
 
 /**
  * Remove-with-undo. The item disappears immediately (its id goes into

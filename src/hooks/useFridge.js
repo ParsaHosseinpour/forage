@@ -56,7 +56,24 @@ export function useFridge(userId) {
     setLoading(false)
   }, [userId, commit])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (!userId) return undefined
+    let cancelled = false
+    getFridgeItems(userId).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) {
+        const hit = readCache(userId, 'fridge')
+        if (hit) { snapshotRef.current = hit.data; setSnapshot(hit.data); setSavedAt(hit.savedAt); setError(null) }
+        else setError(error.message)
+      } else {
+        commit(data ?? [])
+        setSavedAt(null)
+        setError(null)
+      }
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [userId, commit])
 
   // Refresh when the connection returns or the sync manager has pushed changes.
   useEffect(() => {

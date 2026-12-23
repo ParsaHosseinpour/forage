@@ -216,7 +216,7 @@ export function extractIngredientQty(ing) {
 
   const original = (ing.original || ing.name || '').trim()
   const match = original.match(
-    /^([\d½¼¾⅓⅔⅛.\/\s]+)\s*(kg|g|ml|l|L|oz|lb|cup|tbsp|tsp|piece|pieces|bunch|clove|cloves|slice|slices|can|cans|handful|pinch)?\s+(.+)/i
+    /^([\d½¼¾⅓⅔⅛./\s]+)\s*(kg|g|ml|l|L|oz|lb|cup|tbsp|tsp|piece|pieces|bunch|clove|cloves|slice|slices|can|cans|handful|pinch)?\s+(.+)/i
   )
   if (match) {
     const rawNum = match[1].trim().replace(/\s/g, '')

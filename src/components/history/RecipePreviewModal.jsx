@@ -33,12 +33,13 @@ function fmtQty(amount, unit) {
 
 export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredients = [], onClose }) {
   const dialogRef = useDialog(onClose)
-  const [detail, setDetail]   = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError]     = useState('')
+  const [result, setResult] = useState({ id: null, detail: null, error: '' })
+  const loading = result.id !== recipeSnap.id
+  const detail  = loading ? null : result.detail
+  const error   = loading ? '' : result.error
 
   useEffect(() => {
-    setLoading(true)
+    let cancelled = false
     // If the snapshot already has full ingredient detail (DB recipe), use it directly
     const hasDetail = recipeSnap._source === 'db' && recipeSnap.extendedIngredients?.length > 0
     const fetch = hasDetail
@@ -46,10 +47,14 @@ export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredien
       : getRecipeDetails(recipeSnap.id)
 
     fetch
-      .then(({ detail: d }) => setDetail(d))
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false))
-  }, [recipeSnap.id])
+      .then(({ detail: d }) => {
+        if (!cancelled) setResult({ id: recipeSnap.id, detail: d, error: '' })
+      })
+      .catch(e => {
+        if (!cancelled) setResult({ id: recipeSnap.id, detail: null, error: e.message })
+      })
+    return () => { cancelled = true }
+  }, [recipeSnap])
 
   const fridgeSet = new Set(fridgeIngredients.map(n => n.toLowerCase()))
   const inFridge  = (name = '') => [...fridgeSet].some(f => f.includes(name.toLowerCase()) || name.toLowerCase().includes(f))

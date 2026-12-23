@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { LogOut, TriangleAlert } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
-import { useToast } from '../ui/Toast'
+import { useToast } from '../ui/toastContext'
 import {
   updateUserMeta, updatePassword, deleteMyAccount,
 } from '../../lib/supabase'

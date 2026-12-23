@@ -233,8 +233,8 @@ export default function HistoryPage({ user }) {
   const navigate = useNavigate()
   const {
     history, loading,
-    logCook, removeEntry, updateEntry,
-    cookCount, weeklyCalories, loggedMealTypes,
+    removeEntry, updateEntry,
+    cookCount, weeklyCalories,
   } = useCookHistory(user.id)
 
   const { pending, request: requestRemove } = useDeferredDelete(removeEntry)
@@ -245,7 +245,7 @@ export default function HistoryPage({ user }) {
   const [previewEntry, setPreviewEntry] = useState(null)
 
   // Weekly meal count (regardless of filter)
-  const weekCutoff = Date.now() - 7 * 24 * 3600 * 1000
+  const [weekCutoff] = useState(() => Date.now() - 7 * 24 * 3600 * 1000)
   const weekCount  = visibleHistory.filter(h => new Date(h.cooked_at).getTime() >= weekCutoff).length
 
   // Filtered + sorted list

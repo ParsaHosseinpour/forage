@@ -1,7 +1,6 @@
-import { createContext, useContext, useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { X, AlertCircle, CheckCircle2, Info, AlertTriangle } from 'lucide-react'
-
-const ToastContext = createContext(null)
+import { ToastContext } from './toastContext'
 
 const ICONS = {
   info:    <Info       size={16} />,
@@ -101,11 +100,4 @@ export function ToastProvider({ children }) {
       </div>
     </ToastContext.Provider>
   )
-}
-
-/** Call anywhere inside <ToastProvider> to fire a toast */
-export function useToast() {
-  const ctx = useContext(ToastContext)
-  if (!ctx) throw new Error('useToast must be used inside <ToastProvider>')
-  return ctx
 }

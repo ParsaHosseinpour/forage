@@ -6,7 +6,7 @@ import { useSavedRecipes } from '../../hooks/useSavedRecipes'
 import { usePantry } from '../../hooks/usePantry'
 import { useCookHistory } from '../../hooks/useCookHistory'
 import { useMealPlan, weekPhrase } from '../../hooks/useMealPlan'
-import { useToast } from '../ui/Toast'
+import { useToast } from '../ui/toastContext'
 import { findRecipes } from '../../lib/recipeEngine'
 import RecipeCard, { RecipeCardSkeleton } from '../recipes/RecipeCard'
 import RecipeDetail from '../recipes/RecipeDetail'
@@ -75,8 +75,9 @@ export default function RecipesPage({ user }) {
 
   const [recipes, setRecipes]         = useState([])
   const [loading, setLoading]         = useState(false)
+  const [initialDone, setInitialDone] = useState(false)
   const [error, setError]             = useState('')
-  const [selected, setSelected]       = useState(null)
+  const [selected, setSelected]       = useState(() => location.state?.cookAgain ?? null)
   useBackToClose(!!selected, () => setSelected(null))
   const prefs        = getPrefs(user)
   const startFilters = { ...DEFAULT_FILTERS, diet: prefs.defaultDiet }
@@ -86,6 +87,7 @@ export default function RecipesPage({ user }) {
 
   const fridgeNames    = items.map(i => i.name)
   const allIngredients = [...new Set([...fridgeNames, ...staples])]
+  const showLoading    = loading || (!selected && !initialDone && !fridgeLoading && !pantryLoading && allIngredients.length >= 1)
 
   // Chips: fridge items first, then pantry staples. Past a few extra, collapse.
   const CHIP_LIMIT = 8
@@ -103,6 +105,11 @@ export default function RecipesPage({ user }) {
   // async after fridge it didn't re-fire — ingredients were stale/incomplete.
   // Solution: fire search once both fridgeLoading AND pantryLoading are false.
   const hasSearched = useRef(false)
+  const mountedRef  = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   const search = useCallback(async (activeFilters, ingredients) => {
     const ing = ingredients ?? allIngredients
@@ -134,14 +141,29 @@ export default function RecipesPage({ user }) {
     if (allIngredients.length < 1) return              // nothing to search
 
     hasSearched.current = true
-    search(startFilters, allIngredients)
+    findRecipes(allIngredients, startFilters)
+      .then(({ recipes: results }) => {
+        if (!mountedRef.current) return
+        setRecipes(results)
+        if (results.length === 0) {
+          toast({
+            type: 'info',
+            message: 'No recipes matched. Try adding more ingredients or loosening filters.',
+            duration: 5000,
+          })
+        }
+      })
+      .catch(err => {
+        if (mountedRef.current) setError(err.message)
+      })
+      .finally(() => {
+        if (mountedRef.current) setInitialDone(true)
+      })
   }) // intentionally no dep array — runs after every render until hasSearched fires
 
-  // Cook Again — detect navigation state from HistoryPage
+  // Cook Again — clear navigation state after initialising `selected`
   useEffect(() => {
-    const again = location.state?.cookAgain
-    if (again) {
-      setSelected(again)
+    if (location.state?.cookAgain) {
       window.history.replaceState({}, '')
     }
   }, [location.state])
@@ -246,13 +268,13 @@ export default function RecipesPage({ user }) {
 
           {!tooFewIngredients && (
             <FilterBar filters={filters} onChange={handleFiltersChange}
-                       resultCount={loading ? null : recipes.length} loading={loading} />
+                       resultCount={showLoading ? null : recipes.length} loading={showLoading} />
           )}
         </div>
       )}
 
       {/* Error */}
-      {error && !loading && (
+      {error && !showLoading && (
         <div className="rounded-xl p-4 mb-6 text-sm fade-in"
              style={{ background: 'var(--danger-tint)', color: 'var(--danger)' }}>
           <strong>Search failed:</strong> {error}
@@ -274,7 +296,7 @@ export default function RecipesPage({ user }) {
       )}
 
       {/* Loading skeletons */}
-      {loading && (
+      {showLoading && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
           {[...Array(9)].map((_, i) => (
             <div key={i} style={{ animationDelay: `${i * 60}ms` }}>
@@ -285,7 +307,7 @@ export default function RecipesPage({ user }) {
       )}
 
       {/* Recipe detail */}
-      {selected && !loading && (
+      {selected && !showLoading && (
         <RecipeDetail
           recipe={selected}
           fridgeIngredients={allIngredients}
@@ -301,7 +323,7 @@ export default function RecipesPage({ user }) {
       )}
 
       {/* Recipe grid */}
-      {!loading && !selected && recipes.length > 0 && (
+      {!showLoading && !selected && recipes.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 fade-in">
           {recipes.map(recipe => (
             <RecipeCard
@@ -316,7 +338,7 @@ export default function RecipesPage({ user }) {
       )}
 
       {/* No results */}
-      {!loading && !selected && recipes.length === 0 && !tooFewIngredients && !error && (
+      {!showLoading && !selected && recipes.length === 0 && !tooFewIngredients && !error && (
         <div className="text-center py-24 fade-in">
           <IconTile art="Lemon" />
           <h2 className="text-2xl mb-2">No recipes match</h2>

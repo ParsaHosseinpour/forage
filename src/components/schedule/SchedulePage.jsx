@@ -6,7 +6,7 @@ import { getMealPlan, addMealPlanSlots } from '../../lib/supabase'
 import { useFridge } from '../../hooks/useFridge'
 import { usePantry } from '../../hooks/usePantry'
 import { useCookHistory } from '../../hooks/useCookHistory'
-import { useToast } from '../ui/Toast'
+import { useToast } from '../ui/toastContext'
 import { buildDeductionPlan } from '../../lib/cookUtils'
 import Button from '../ui/Button'
 import { IconTile, SlotIcon } from '../ui/glyphs'
@@ -188,7 +188,7 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onCookNow, onRemove, coo
 
 // ── Mobile day view — one day at a time with tab strip ────────────────────────
 
-function MobileDayView({ selectedDay, weekStart, todayIdx, grid, onCookNow, onRemove, cooking }) {
+function MobileDayView({ selectedDay, grid, onCookNow, onRemove, cooking }) {
   const daySlots = grid[selectedDay] ?? {}
 
   return (
@@ -437,7 +437,6 @@ export default function SchedulePage({ user }) {
               {[...Array(7)].map((_, dayIdx) => {
                 const isNow      = dayIdx === todayIdx
                 const isSelected = dayIdx === mobileDay
-                const dateLabel  = formatDayDate(weekStart, dayIdx)
                 const daySlots   = grid[dayIdx] ?? {}
                 const hasItems   = SLOT_TYPES.some(t => (daySlots[t] ?? []).length > 0)
 
@@ -515,8 +514,6 @@ export default function SchedulePage({ user }) {
 
             <MobileDayView
               selectedDay={mobileDay}
-              weekStart={weekStart}
-              todayIdx={todayIdx}
               grid={grid}
               onCookNow={handleCookNow}
               onRemove={removeWithUndo}

@@ -272,7 +272,7 @@ supabase_*.sql               # Migrations, run in the order listed above
 - Recipe count and nutrition data depend on which seed you run. TheMealDB alone (~320 recipes, no nutrition) is enough to demo but not for daily use; `scripts/import-foodcom.py` (522k+ recipes, real nutrition on the majority) is the recommended source for a real deployment. See "Seed the recipe database" above.
 - Offline viewing and editing covers **fridge and pantry staples only**: you can open Forage with no connection and edit your fridge and staples (changes queue and sync on reconnect), but recipes, saved recipes, planner, history and profile still load only when you are online.
 - Automated tests (Vitest + Playwright) run against an in-memory mock backend, not real Supabase data, and have not been run on a real phone or iOS.
-- `npm run lint` reports 27 existing errors in `src/`, mostly the React Hooks rules about setting state inside effects.
+- `npm run lint` passes with 0 errors (2 minor `react-hooks/exhaustive-deps` warnings remain in `CookItModal.jsx` and `recipes/RecipePreviewModal.jsx`).
 - Fonts load from Google Fonts at runtime, so the app needs internet access to render them.
 - The AI-generated Iranian recipes have no photos; they show illustrated placeholders.
 - Affiliate links open a single-item search per ingredient (platforms don't allow multi-item cart deep-linking without an approved Shoppable/Partner API).

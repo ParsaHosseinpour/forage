@@ -8,7 +8,6 @@ import { IconTile } from '../ui/glyphs'
 // ── Single ingredient row ─────────────────────────────────────────────────────
 
 function IngRow({ ing, isChecked, onToggle, showingFridgeItems }) {
-  const key     = ing.name.toLowerCase()
   const ticked  = isChecked(ing.name)
   const inFridge = ing._inFridge
 
@@ -142,7 +141,6 @@ export default function ShoppingList({
   // Items that are visible, not checked off, not already in fridge
   const orderableItems = useMemo(
     () => getOrderableItems(need, isChecked),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [need, isChecked]
   )
 

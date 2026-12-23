@@ -1,9 +1,7 @@
-import { createContext, useContext } from 'react'
+import { useContext } from 'react'
 import { createPortal } from 'react-dom'
 import Produce from '../ui/Produce'
-
-/** The layout provides a slot element; pages render their header into it. */
-export const HeaderSlotContext = createContext(null)
+import { HeaderSlotContext } from './headerSlotContext'
 
 /**
  * Full-bleed colour band at the top of a page. Rendered through a portal so a

@@ -51,7 +51,7 @@ const PLATFORMS = {
     // (applications currently closed). Link to the safe, always-working
     // homepage instead of guessing at internal routes that 403.
     deepLinkable: false,
-    buildUrl(_ingredientName, _affiliateId) {
+    buildUrl() {
       return 'https://www.instacart.com/'
     },
   },
@@ -93,7 +93,7 @@ const PLATFORMS = {
     logo:  '🔍',
     color: '#4285F4',
     deepLinkable: true,
-    buildUrl(ingredientName, _affiliateId) {
+    buildUrl(ingredientName) {
       const params = new URLSearchParams({ q: ingredientName, tbm: 'shop' })
       return `https://www.google.com/search?${params}`
     },

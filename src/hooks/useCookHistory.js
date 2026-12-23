@@ -8,14 +8,17 @@ import {
 
 export function useCookHistory(userId) {
   const [history, setHistory] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(userId))
+  const [weekCutoff] = useState(() => Date.now() - 7 * 24 * 3600 * 1000)
 
   useEffect(() => {
-    if (!userId) { setLoading(false); return }
+    if (!userId) return undefined
+    let cancelled = false
     getCookHistory(userId)
-      .then(({ data, error }) => { if (!error) setHistory(data ?? []) })
+      .then(({ data, error }) => { if (!cancelled && !error) setHistory(data ?? []) })
       .catch(console.error)
-      .finally(() => setLoading(false))
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
   }, [userId])
 
   const logCook = useCallback(async (recipe, extra = {}) => {
@@ -45,11 +48,10 @@ export function useCookHistory(userId) {
 
   /** Weekly calorie total — sums calories_per_serving for entries in the last 7 days */
   const weeklyCalories = useMemo(() => {
-    const cutoff = Date.now() - 7 * 24 * 3600 * 1000
     return history
-      .filter(h => new Date(h.cooked_at).getTime() >= cutoff && h.calories_per_serving)
+      .filter(h => new Date(h.cooked_at).getTime() >= weekCutoff && h.calories_per_serving)
       .reduce((sum, h) => sum + Number(h.calories_per_serving), 0)
-  }, [history])
+  }, [history, weekCutoff])
 
   /** Unique meal types that have been logged (for showing available filter tabs) */
   const loggedMealTypes = useMemo(() => {

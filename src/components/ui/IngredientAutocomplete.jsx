@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { getSuggestions } from '../../lib/ingredientSuggestions'
 
 export default function IngredientAutocomplete({
@@ -9,26 +9,23 @@ export default function IngredientAutocomplete({
   id,
   autoFocus,
 }) {
-  const [suggestions, setSuggestions] = useState([])
-  const [activeIdx, setActiveIdx]     = useState(-1)
-  const [open, setOpen]               = useState(false)
+  const [activeIdx, setActiveIdx] = useState(-1)
+  const [dismissed, setDismissed] = useState(false)
   const wrapRef = useRef(null)
 
-  // Update suggestions whenever value changes
-  useEffect(() => {
-    const hits = getSuggestions(value, 6)
-    // Only show dropdown if the typed value isn't an exact match
-    const exactMatch = hits.length === 1 && hits[0].toLowerCase() === value.toLowerCase()
-    setSuggestions(hits)
-    setActiveIdx(-1)
-    setOpen(hits.length > 0 && value.length >= 2 && !exactMatch)
-  }, [value])
+  const suggestions = useMemo(() => getSuggestions(value, 6), [value])
+  const exactMatch = suggestions.length === 1 && suggestions[0].toLowerCase() === value.toLowerCase()
+  const open = !dismissed && hitsVisible(value, suggestions, exactMatch)
+
+  function hitsVisible(val, hits, isExact) {
+    return hits.length > 0 && val.length >= 2 && !isExact
+  }
 
   // Close dropdown when clicking outside
   useEffect(() => {
     const handler = (e) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
-        setOpen(false)
+        setDismissed(true)
       }
     }
     document.addEventListener('mousedown', handler)
@@ -38,8 +35,14 @@ export default function IngredientAutocomplete({
   const select = (name) => {
     onSelect?.(name)
     onChange?.({ target: { value: name } })
-    setOpen(false)
+    setDismissed(true)
     setActiveIdx(-1)
+  }
+
+  const handleChange = (e) => {
+    setDismissed(false)
+    setActiveIdx(-1)
+    onChange?.(e)
   }
 
   const handleKeyDown = (e) => {
@@ -54,7 +57,7 @@ export default function IngredientAutocomplete({
       e.preventDefault()
       select(suggestions[activeIdx])
     } else if (e.key === 'Escape') {
-      setOpen(false)
+      setDismissed(true)
     }
   }
 
@@ -72,9 +75,9 @@ export default function IngredientAutocomplete({
         id={id}
         className={base}
         value={value}
-        onChange={onChange}
+        onChange={handleChange}
         onKeyDown={handleKeyDown}
-        onFocus={() => value.length >= 2 && suggestions.length > 0 && setOpen(true)}
+        onFocus={() => setDismissed(false)}
         placeholder={placeholder}
         autoFocus={autoFocus}
         autoComplete="off"
