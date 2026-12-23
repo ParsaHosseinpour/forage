@@ -29,9 +29,23 @@ export { normalizeIngredient }
  *   'chicken'       ↔ 'chicken breast', 'chicken thighs'
  *   'garlic'        ↔ 'garlic cloves'
  */
+function cleanForMatch(str) {
+  if (!str) return ''
+  // In recipe lines like "2 eggs, lightly beaten" or "olive oil, divided",
+  // the actual ingredient sits before the first comma; normalizing the head
+  // ensures trailing words don't prevent plural normalization (eggs -> egg).
+  const raw = String(str)
+  const head = raw.includes(',') ? raw.split(',')[0].trim() : raw
+  const source = head || raw
+  return normalizeIngredient(source)
+    .replace(/[,;:.!?()[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function ingredientMatches(a, b) {
-  const f = normalizeIngredient(a)
-  const r = normalizeIngredient(b)
+  const f = cleanForMatch(a)
+  const r = cleanForMatch(b)
   if (!f || !r) return false
   if (f === r)  return true
 
@@ -96,9 +110,28 @@ function isMissingOffsetParam(error) {
   return error?.code === 'PGRST202' || /p_offset|could not find the function/i.test(error?.message ?? '')
 }
 
+export function hasValidImage(url) {
+  if (typeof url !== 'string') return false
+  return /^https?:\/\//i.test(url.trim())
+}
+
+export function sortRecipes(recipes, sort) {
+  // Exclude quality_score=0 recipes (no instructions AND few ingredients)
+  // unless they still have a high match — in that case, show them but at the end.
+  const goodRecipes = recipes.filter(r => (r._qualityScore ?? 1) >= 1)
+  const poorRecipes = recipes.filter(r => (r._qualityScore ?? 1) === 0)
+
+  return [
+    ...goodRecipes.sort((a, b) => _clientSortFn(a, b, sort)),
+    ...poorRecipes.sort((a, b) => _clientSortFn(a, b, sort)),
+  ]
+}
+
 function shapeAndFilter(rows, ingredients, filters) {
-  // Transform first (computes client-side match counts + time estimate).
-  let allRecipes = (rows ?? []).map(row => dbRowToRecipe(row, ingredients))
+  // Never show recipes without a real http(s) image URL.
+  let allRecipes = (rows ?? [])
+    .filter(row => hasValidImage(row.image_url))
+    .map(row => dbRowToRecipe(row, ingredients))
 
   // Apply the time filter here, client-side, using the same estimated value.
   if (filters.maxTime) {
@@ -106,15 +139,7 @@ function shapeAndFilter(rows, ingredients, filters) {
     allRecipes = allRecipes.filter(r => (r.readyInMinutes ?? 999) <= maxMinutes)
   }
 
-  // Exclude quality_score=0 recipes (no instructions AND few ingredients)
-  // unless they still have a high match — in that case, show them but at the end.
-  const goodRecipes = allRecipes.filter(r => (r._qualityScore ?? 1) >= 1)
-  const poorRecipes = allRecipes.filter(r => (r._qualityScore ?? 1) === 0)
-
-  return [
-    ...goodRecipes.sort((a, b) => _clientSortFn(a, b, filters.sort)),
-    ...poorRecipes.sort((a, b) => _clientSortFn(a, b, filters.sort)),
-  ]
+  return sortRecipes(allRecipes, filters.sort)
 }
 
 export const findRecipesInDb = async (ingredients, filters = {}, limitOrOptions = RECIPE_PAGE_SIZE) => {
@@ -434,6 +459,16 @@ function _parseInstructions(text) {
 // popularity signal) — repurposed as the genuine "best match %" option,
 // since that's the single most useful generic ranking we have.
 
+function compareMatchRatio(aUsed, aMissed, bUsed, bMissed) {
+  const aTotal = aUsed + aMissed
+  const bTotal = bUsed + bMissed
+  if (aTotal === 0 && bTotal === 0) return 0
+  if (aTotal === 0) return 1
+  if (bTotal === 0) return -1
+  // Cross-multiply to compare aUsed/aTotal vs bUsed/bTotal without float rounding.
+  return (bUsed * aTotal) - (aUsed * bTotal)
+}
+
 function _clientSortFn(a, b, sort) {
   const aPct = weightedMatchPct(a.usedIngredients, a.missedIngredients) ?? 0
   const bPct = weightedMatchPct(b.usedIngredients, b.missedIngredients) ?? 0
@@ -442,17 +477,20 @@ function _clientSortFn(a, b, sort) {
   const bUsed   = b.usedIngredientCount   ?? 0
   const aMissed = a.missedIngredientCount ?? 0
   const bMissed = b.missedIngredientCount ?? 0
+  const ratioCmp = compareMatchRatio(aUsed, aMissed, bUsed, bMissed)
 
   if (sort === 'max-used-ingredients') {
     // "Most matching" — most ingredients you already have, first.
     if (bUsed !== aUsed) return bUsed - aUsed
-    return bPct - aPct
+    if (ratioCmp !== 0) return ratioCmp
+    return aMissed - bMissed || bPct - aPct
   }
 
   if (sort === 'min-missing-ingredients') {
     // "Fewest missing" — closest to complete by absolute count, first.
     if (aMissed !== bMissed) return aMissed - bMissed
-    return bPct - aPct
+    if (ratioCmp !== 0) return ratioCmp
+    return bUsed - aUsed || bPct - aPct
   }
 
   if (sort === 'time') {
@@ -460,10 +498,17 @@ function _clientSortFn(a, b, sort) {
     const aTime = a.readyInMinutes ?? 999
     const bTime = b.readyInMinutes ?? 999
     if (aTime !== bTime) return aTime - bTime
-    return bPct - aPct
+    if (ratioCmp !== 0) return ratioCmp
+    return aMissed - bMissed || bUsed - aUsed || bPct - aPct
   }
 
-  // "Popular" (repurposed: best weighted match %, first).
-  if (bPct !== aPct) return bPct - aPct
-  return aMissed - bMissed || bUsed - aUsed
+  // "Best match" (default, 'popularity'):
+  // Matches the RecipeCard meter ("X of Y in your fridge") and SQL ranking:
+  // 100% full matches always come first, then highest match ratio,
+  // then fewest missing, then most used, then weightedMatchPct to break ties
+  // (e.g. missing a spice ranks ahead of missing a main protein).
+  if (ratioCmp !== 0) return ratioCmp
+  if (aMissed !== bMissed) return aMissed - bMissed
+  if (bUsed !== aUsed) return bUsed - aUsed
+  return bPct - aPct
 }

@@ -8,6 +8,7 @@ import { useCookHistory } from '../../hooks/useCookHistory'
 import { useMealPlan, weekPhrase } from '../../hooks/useMealPlan'
 import { useToast } from '../ui/toastContext'
 import { findRecipes, RECIPE_PAGE_SIZE } from '../../lib/recipeEngine'
+import { sortRecipes } from '../../lib/recipeDb'
 import RecipeCard, { RecipeCardSkeleton } from '../recipes/RecipeCard'
 import RecipeDetail from '../recipes/RecipeDetail'
 import FilterBar from '../recipes/FilterBar'
@@ -114,8 +115,8 @@ export default function RecipesPage({ user }) {
     return () => { mountedRef.current = false }
   }, [])
 
-  // Fetch up to 3 pages in one go when a client-side maxTime filter hides an
-  // entire batch, so the grid does not look stuck empty while matches remain.
+  // Fetch up to 3 pages in one go when image or client-side maxTime filtering
+  // trims a batch, so the grid stays full while matches remain.
   const fetchBatch = useCallback(async (ing, activeFilters, startOffset, existingIds) => {
     let offset = startOffset
     let more = true
@@ -123,7 +124,7 @@ export default function RecipesPage({ user }) {
     const seen = new Set(existingIds)
     let tries = 0
 
-    while (more && collected.length === 0 && tries < 3) {
+    while (more && collected.length < RECIPE_PAGE_SIZE && tries < 3) {
       const res = await findRecipes(ing, activeFilters, { limit: RECIPE_PAGE_SIZE, offset })
       tries += 1
       offset = res.nextOffset
@@ -135,7 +136,7 @@ export default function RecipesPage({ user }) {
         }
       }
     }
-    return { added: collected, hasMore: more, nextOffset: offset }
+    return { added: sortRecipes(collected, activeFilters.sort), hasMore: more, nextOffset: offset }
   }, [])
 
   const search = useCallback(async (activeFilters, ingredients) => {
@@ -183,7 +184,7 @@ export default function RecipesPage({ user }) {
       setRecipes(prev => {
         const seen = new Set(prev.map(r => r.id))
         const fresh = added.filter(r => !seen.has(r.id))
-        return fresh.length ? [...prev, ...fresh] : prev
+        return fresh.length ? sortRecipes([...prev, ...fresh], q.filters.sort) : prev
       })
       setHasMore(more)
     } catch (err) {

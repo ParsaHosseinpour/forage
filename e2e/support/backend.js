@@ -41,8 +41,11 @@ export const defaultFridge = () => [
   fridgeRow('f-rice',     'Basmati rice', 1,   'kg', 'grains',  7),
 ]
 
+const MOCK_IMG = (id) => `https://images.example.test/${id}.svg`
+const MOCK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="#e8e2d5"/></svg>'
+
 const recipeJson = (id, title, mins, diets = []) => ({
-  id, title, image: null, readyInMinutes: mins, servings: 2, diets,
+  id, title, image: MOCK_IMG(id), readyInMinutes: mins, servings: 2, diets,
   usedIngredients: [{ name: 'eggs' }], missedIngredients: [], usedIngredientCount: 3, missedIngredientCount: 1,
   extendedIngredients: [
     { name: 'eggs', original: '4 eggs', amount: 4, unit: '' },
@@ -58,8 +61,15 @@ export const RECIPES = {
   chicken:   recipeJson('r3', 'Saffron chicken with yogurt rice', 55),
 }
 const searchRow = (r) => ({
-  id: r.id, title: r.title, image_url: null, ingredient_lines: ['4 eggs', '4 tomatoes', '100 g feta', '1 pinch saffron'],
-  instructions: 'Cook it.', tags: r.diets, servings: 2, cook_time: r.readyInMinutes, quality_score: 2,
+  id: r.id,
+  title: r.title,
+  image_url: r.image ?? null,
+  ingredient_lines: r.ingredient_lines ?? r.extendedIngredients?.map(i => i.original) ?? ['4 eggs', '4 tomatoes', '100 g feta', '1 pinch saffron'],
+  instructions: 'Cook it.',
+  tags: r.diets,
+  servings: 2,
+  cook_time: r.readyInMinutes,
+  quality_score: 2,
 })
 
 const slot = (id, week, day, type, r) => ({ id, user_id: USER.id, week_start: mondayISO(week), slot_day: day, slot_type: type, recipe_json: r, recipe_id: r.id })
@@ -198,5 +208,8 @@ export async function installBackend(context, backend, { signedIn = true } = {})
       [`sb-${PROJECT_REF}-auth-token`, JSON.stringify(SESSION)],
     )
   }
+  await context.route(/^https:\/\/images\.example\.test\//, (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: MOCK_SVG }),
+  )
   await context.route(new RegExp(`^${SUPABASE_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`), (route) => handle(route, backend))
 }
