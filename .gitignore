@@ -5,3 +5,5 @@ dist/
 .DS_Store
 *.log
 scripts/__pycache__/
+test-results/
+playwright-report/

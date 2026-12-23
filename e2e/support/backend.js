@@ -117,7 +117,7 @@ async function handle(route, backend) {
   const wantsObject = accept.includes('vnd.pgrst.object')
   const wantsRows = prefer.includes('return=representation')
   const table = url.pathname.replace('/rest/v1/', '').replace(/^rpc\//, 'rpc/')
-  let body = null
+  let body
   try { body = JSON.parse(request.postData() || 'null') } catch { body = null }
   backend.calls.push({ method, table, query: url.search, body })
 
