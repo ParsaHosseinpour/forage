@@ -26,14 +26,13 @@ export default function CookItModal({
   const dialogRef = useDialog(onClose)
   const [loading, setLoading] = useState(false)
 
-  const ingredients = recipeDetail?.extendedIngredients ?? []
-
   // Scale recipe quantities by the current servings multiplier
-  const scaledIngredients = useMemo(() =>
-    ingredients.map(ing =>
+  const scaledIngredients = useMemo(() => {
+    const ingredients = recipeDetail?.extendedIngredients ?? []
+    return ingredients.map(ing =>
       ing.amount == null ? ing : { ...ing, amount: ing.amount * servingsMultiplier }
-    ),
-  [ingredients, servingsMultiplier])
+    )
+  }, [recipeDetail, servingsMultiplier])
 
   const basePlan = buildDeductionPlan(scaledIngredients, fridgeItems, pantryStaples)
 

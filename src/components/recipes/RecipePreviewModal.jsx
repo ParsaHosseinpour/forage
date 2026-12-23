@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { X, Clock, Users, Loader2 } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import BuyIngredientsButton from '../ui/BuyIngredientsButton'
@@ -34,18 +34,20 @@ export default function RecipePreviewModal({ entry, onClose }) {
   const [detail, setDetail]   = useState(null)
   const [loading, setLoading] = useState(true)
 
-  const recipe = entry.recipe_json ?? {}
+  const recipe = useMemo(() => entry.recipe_json ?? {}, [entry.recipe_json])
 
   useEffect(() => {
+    let cancelled = false
     const alreadyFull = recipe._source === 'db' && recipe.extendedIngredients?.length > 0
     const p = alreadyFull
       ? Promise.resolve({ detail: recipe })
       : getRecipeDetails(recipe.id)
     p
-      .then(({ detail: d }) => setDetail(d ?? recipe))
-      .catch(() => setDetail(recipe))
-      .finally(() => setLoading(false))
-  }, [recipe.id])
+      .then(({ detail: d }) => { if (!cancelled) setDetail(d ?? recipe) })
+      .catch(() => { if (!cancelled) setDetail(recipe) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [recipe])
 
   const defaultServings = detail?.servings || recipe.servings || 4
   const multiplier      = defaultServings > 0 ? defaultServings / defaultServings : 1
