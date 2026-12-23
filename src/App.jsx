@@ -1,23 +1,32 @@
-import { useState } from 'react'
+import { useState, lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
-import LandingPage from './components/landing/LandingPage'
-import AuthPage from './components/auth/AuthPage'
-import ResetPasswordPage from './components/auth/ResetPasswordPage'
 import Navbar from './components/layout/Navbar'
 import { HeaderSlotContext } from './components/layout/headerSlotContext'
 import { hueFor } from './lib/hues'
-import FridgePage from './components/fridge/FridgePage'
-import RecipesPage from './components/fridge/RecipesPage'
-import SavedPage from './components/saved/SavedPage'
-import HistoryPage from './components/history/HistoryPage'
-import SchedulePage from './components/schedule/SchedulePage'
-import ProfilePage from './components/profile/ProfilePage'
 import { usePageTitle } from './hooks/usePageTitle'
 import OfflineBanner from './components/ui/OfflineBanner'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 import SyncNotifier from './components/ui/SyncNotifier'
 import { useSyncManager } from './hooks/useSyncManager'
+
+const LandingPage       = lazy(() => import('./components/landing/LandingPage'))
+const AuthPage          = lazy(() => import('./components/auth/AuthPage'))
+const ResetPasswordPage = lazy(() => import('./components/auth/ResetPasswordPage'))
+const FridgePage        = lazy(() => import('./components/fridge/FridgePage'))
+const RecipesPage       = lazy(() => import('./components/fridge/RecipesPage'))
+const SavedPage         = lazy(() => import('./components/saved/SavedPage'))
+const HistoryPage       = lazy(() => import('./components/history/HistoryPage'))
+const SchedulePage      = lazy(() => import('./components/schedule/SchedulePage'))
+const ProfilePage       = lazy(() => import('./components/profile/ProfilePage'))
+
+function PageSpinner() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center">
+      <span className="spinner" style={{ color: 'var(--brand)', width: 24, height: 24 }} />
+    </div>
+  )
+}
 
 function ProtectedLayout({ user }) {
   usePageTitle()
@@ -35,15 +44,17 @@ function ProtectedLayout({ user }) {
         <div ref={setSlot} />
         <main className="pb-24 md:pb-0">
           <ErrorBoundary resetKey={pathname}>
-          <Routes>
-            <Route path="/fridge"   element={<FridgePage  user={user} />} />
-            <Route path="/recipes"  element={<RecipesPage user={user} />} />
-            <Route path="/saved"    element={<SavedPage   user={user} />} />
-            <Route path="/history"  element={<HistoryPage  user={user} />} />
-            <Route path="/schedule" element={<SchedulePage user={user} />} />
-            <Route path="/profile"  element={<ProfilePage  user={user} />} />
-            <Route path="*"         element={<Navigate to="/fridge" replace />} />
-          </Routes>
+            <Suspense fallback={<PageSpinner />}>
+              <Routes>
+                <Route path="/fridge"   element={<FridgePage  user={user} />} />
+                <Route path="/recipes"  element={<RecipesPage user={user} />} />
+                <Route path="/saved"    element={<SavedPage   user={user} />} />
+                <Route path="/history"  element={<HistoryPage  user={user} />} />
+                <Route path="/schedule" element={<SchedulePage user={user} />} />
+                <Route path="/profile"  element={<ProfilePage  user={user} />} />
+                <Route path="*"         element={<Navigate to="/fridge" replace />} />
+              </Routes>
+            </Suspense>
           </ErrorBoundary>
         </main>
       </HeaderSlotContext.Provider>
@@ -69,7 +80,9 @@ export default function App() {
   if (passwordRecovery) {
     return (
       <BrowserRouter>
-        <ResetPasswordPage onComplete={clearPasswordRecovery} />
+        <Suspense fallback={<PageSpinner />}>
+          <ResetPasswordPage onComplete={clearPasswordRecovery} />
+        </Suspense>
       </BrowserRouter>
     )
   }
@@ -81,13 +94,15 @@ export default function App() {
         : (
           <>
           <OfflineBanner />
-          <Routes>
-            <Route path="/"      element={<LandingPage />} />
-            {/* Forgot-password flow only ever needs the request form here;
-                the actual reset UI is the passwordRecovery branch above. */}
-            <Route path="/login" element={<AuthPage />} />
-            <Route path="*"      element={<Navigate to="/login" replace />} />
-          </Routes>
+          <Suspense fallback={<PageSpinner />}>
+            <Routes>
+              <Route path="/"      element={<LandingPage />} />
+              {/* Forgot-password flow only ever needs the request form here;
+                  the actual reset UI is the passwordRecovery branch above. */}
+              <Route path="/login" element={<AuthPage />} />
+              <Route path="*"      element={<Navigate to="/login" replace />} />
+            </Routes>
+          </Suspense>
           </>
         )
       }
