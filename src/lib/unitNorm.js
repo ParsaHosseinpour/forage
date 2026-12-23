@@ -197,15 +197,10 @@ export function mergeQuantity(existing, incoming) {
   const { amount: existBase, unit: baseUnit } = toBaseUnit(existQty, existUnit)
   const { amount: inBase,    unit: baseIn   } = toBaseUnit(inQty,    inUnit)
 
-  // Incompatible domains (weight vs volume, or weight vs count)
-  if (baseUnit !== baseIn && baseUnit !== '' && baseIn !== '') {
-    // If one has no unit, use the other's domain
-    if (!existUnit && inUnit) return null  // can't merge unit-less into unit
-    if (!inUnit && existUnit) return null
-    return null  // truly incompatible
-  }
+  // Incompatible domains (weight vs volume, weight vs count, or unit vs unit-less)
+  if (baseUnit !== baseIn) return null
 
   const sumBase = existBase + inBase
-  const display = fromBaseUnit(sumBase, baseUnit || baseIn)
+  const display = fromBaseUnit(sumBase, baseUnit)
   return { quantity: display.amount, unit: display.unit }
 }

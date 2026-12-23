@@ -31,4 +31,8 @@ describe('mergeQuantity', () => {
   it('refuses to add a weight to a volume', () => {
     expect(mergeQuantity({ quantity: 500, unit: 'g' }, { quantity: 1, unit: 'L' })).toBeNull()
   })
+  it('refuses to add a unit-less quantity to a measured quantity', () => {
+    expect(mergeQuantity({ quantity: 500, unit: 'g' }, { quantity: 2, unit: '' })).toBeNull()
+    expect(mergeQuantity({ quantity: 2, unit: '' }, { quantity: 500, unit: 'g' })).toBeNull()
+  })
 })

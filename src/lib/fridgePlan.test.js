@@ -46,6 +46,12 @@ describe('planAdd: inserting a new row', () => {
     expect(planAdd({ name: '  Basil  ' }, fridge).row.name).toBe('Basil')
   })
 
+  it('does not merge 2 cup flour into 500 g flour as 502 g', () => {
+    const plan = planAdd({ name: 'Flour', quantity: 2, unit: 'cup', category: 'pantry' }, fridge)
+    expect(plan.kind).toBe('insert')
+    expect(plan.row.quantity).toBe(2)
+  })
+
   it('does not change the list it was given', () => {
     const copy = JSON.parse(JSON.stringify(fridge))
     planAdd({ name: 'Eggs', quantity: 6 }, fridge)
