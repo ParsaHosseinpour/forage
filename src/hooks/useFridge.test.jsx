@@ -45,7 +45,7 @@ describe('useFridge: loading', () => {
     api.getFridgeItems.mockResolvedValue(networkDown)
     const hook = await ready()
     expect(names(hook)).toEqual(['Milk', 'Eggs'])
-    expect(hook.result.current.fromCache).toBe(true)
+    await waitFor(() => expect(hook.result.current.fromCache).toBe(true))
     expect(hook.result.current.error).toBeNull()
   })
 
