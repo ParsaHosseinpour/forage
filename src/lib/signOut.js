@@ -1,5 +1,6 @@
 import { signOut } from './supabase'
 import { pendingCount } from './outbox'
+import { clearRecipesViewCache } from './recipesViewCache'
 
 /**
  * Sign out, but never silently throw away changes that have not synced yet.
@@ -15,5 +16,6 @@ export function signOutWithGuard(userId) {
     )
     if (!ok) return Promise.resolve()
   }
+  clearRecipesViewCache(userId)
   return signOut()
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { ChevronLeft, RefreshCw, Users } from 'lucide-react'
 import { useFridge } from '../../hooks/useFridge'
@@ -9,6 +9,13 @@ import { useMealPlan, weekPhrase } from '../../hooks/useMealPlan'
 import { useToast } from '../ui/toastContext'
 import { findRecipes, RECIPE_PAGE_SIZE } from '../../lib/recipeEngine'
 import { sortRecipes } from '../../lib/recipeDb'
+import {
+  ingredientCacheKey,
+  getRecipesViewCache,
+  setRecipesViewCache,
+  updateRecipesViewScroll,
+  clearRecipesViewCache,
+} from '../../lib/recipesViewCache'
 import RecipeCard, { RecipeCardSkeleton } from '../recipes/RecipeCard'
 import RecipeDetail from '../recipes/RecipeDetail'
 import FilterBar from '../recipes/FilterBar'
@@ -74,28 +81,30 @@ export default function RecipesPage({ user }) {
   const navigate = useNavigate()
   const toast    = useToast()
 
-  const [recipes, setRecipes]             = useState([])
-  const [hasMore, setHasMore]             = useState(false)
+  const prefs        = getPrefs(user)
+  const startFilters = { ...DEFAULT_FILTERS, diet: prefs.defaultDiet }
+  const [initialCache] = useState(() => getRecipesViewCache(user.id))
+
+  const [recipes, setRecipes]             = useState(() => initialCache?.recipes ?? [])
+  const [hasMore, setHasMore]             = useState(() => initialCache?.hasMore ?? false)
   const [loading, setLoading]             = useState(false)
   const [loadingMore, setLoadingMore]     = useState(false)
   const [loadMoreError, setLoadMoreError] = useState('')
-  const [initialDone, setInitialDone]     = useState(false)
+  const [initialDone, setInitialDone]     = useState(() => Boolean(initialCache))
   const [error, setError]                 = useState('')
   const [selected, setSelected]           = useState(() => location.state?.cookAgain ?? null)
-  useBackToClose(!!selected, () => setSelected(null))
-  const prefs        = getPrefs(user)
-  const startFilters = { ...DEFAULT_FILTERS, diet: prefs.defaultDiet }
-  const [filters, setFilters]         = useState(startFilters)
+  const [filters, setFilters]             = useState(() => initialCache?.filters ?? startFilters)
   // BUG 2: global serving override — null = use recipe's own default
-  const [globalServings, setGlobalServings] = useState(prefs.defaultServings)
+  const [globalServings, setGlobalServings] = useState(() => (initialCache ? initialCache.globalServings : prefs.defaultServings))
 
-  const fridgeNames    = items.map(i => i.name)
-  const allIngredients = [...new Set([...fridgeNames, ...staples])]
-  const showLoading    = loading || (!selected && !initialDone && !fridgeLoading && !pantryLoading && allIngredients.length >= 1)
+  const fridgeNames          = items.map(i => i.name)
+  const allIngredients       = [...new Set([...fridgeNames, ...staples])]
+  const currentIngredientKey = ingredientCacheKey(allIngredients)
+  const showLoading          = loading || (!selected && !initialDone && !fridgeLoading && !pantryLoading && allIngredients.length >= 1)
 
   // Chips: fridge items first, then pantry staples. Past a few extra, collapse.
   const CHIP_LIMIT = 8
-  const [showAllChips, setShowAllChips] = useState(false)
+  const [showAllChips, setShowAllChips] = useState(() => initialCache?.showAllChips ?? false)
   const chips = [
     ...fridgeNames.map(name => ({ name, kind: 'fridge' })),
     ...staples.filter(n => !fridgeNames.includes(n)).map(name => ({ name, kind: 'staple' })),
@@ -104,16 +113,84 @@ export default function RecipesPage({ user }) {
   const visibleChips = showAllChips || !collapsible ? chips : chips.slice(0, CHIP_LIMIT)
   const hiddenChipCount = chips.length - visibleChips.length
 
-  const hasSearched    = useRef(false)
-  const mountedRef     = useRef(true)
-  const sentinelRef    = useRef(null)
-  const loadingMoreRef = useRef(false)
-  const queryRef       = useRef({ ingredients: [], filters: startFilters, nextOffset: 0, hasMore: false, gen: 0 })
+  const hasSearched             = useRef(Boolean(initialCache))
+  const mountedRef              = useRef(true)
+  const sentinelRef             = useRef(null)
+  const loadingMoreRef          = useRef(false)
+  const listScrollRef           = useRef(initialCache?.scrollY ?? 0)
+  const pendingRestoreScrollRef = useRef(Boolean(initialCache && !location.state?.cookAgain && (initialCache.scrollY ?? 0) > 0))
+  const activeIngredientKeyRef  = useRef(initialCache?.ingredientKey ?? '')
+  const selectedRef             = useRef(selected)
+  const queryRef                = useRef({
+    ingredients: initialCache?.ingredients ?? [],
+    filters:     initialCache?.filters ?? startFilters,
+    nextOffset:  initialCache?.nextOffset ?? 0,
+    hasMore:     initialCache?.hasMore ?? false,
+    gen:         0,
+  })
+
+  useEffect(() => {
+    selectedRef.current = selected
+  }, [selected])
+
+  const openRecipe = useCallback((recipe) => {
+    const y = window.scrollY ?? 0
+    listScrollRef.current = y
+    updateRecipesViewScroll(user.id, y)
+    setSelected(recipe)
+    window.scrollTo(0, 0)
+  }, [user.id])
+
+  const closeRecipe = useCallback(() => {
+    pendingRestoreScrollRef.current = listScrollRef.current > 0
+    setSelected(null)
+  }, [])
+
+  useBackToClose(!!selected, closeRecipe)
 
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
+
+  // Track grid scroll position continuously so tab switches preserve it
+  // even if the router or browser resets window.scrollY before unmount.
+  useEffect(() => {
+    if (selected || showLoading) return undefined
+    const onScroll = () => {
+      if (pendingRestoreScrollRef.current) return
+      const y = window.scrollY ?? 0
+      listScrollRef.current = y
+      updateRecipesViewScroll(user.id, y)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [user.id, selected, showLoading])
+
+  // Restore scroll position synchronously once the cached or previously
+  // scrolled recipe grid is rendered.
+  useLayoutEffect(() => {
+    if (showLoading || selected || !pendingRestoreScrollRef.current || recipes.length === 0) return
+    pendingRestoreScrollRef.current = false
+    window.scrollTo(0, listScrollRef.current)
+  }, [showLoading, selected, recipes.length])
+
+  // Persist view state in memory for the active account.
+  useEffect(() => {
+    if (!initialDone || loading || fridgeLoading || pantryLoading) return
+    if (!activeIngredientKeyRef.current || queryRef.current.ingredients.length < 1) return
+    setRecipesViewCache(user.id, {
+      ingredientKey:  activeIngredientKeyRef.current,
+      ingredients:    queryRef.current.ingredients,
+      recipes,
+      hasMore,
+      nextOffset:     queryRef.current.nextOffset,
+      filters,
+      globalServings,
+      showAllChips,
+      scrollY:        listScrollRef.current,
+    })
+  }, [user.id, initialDone, loading, fridgeLoading, pantryLoading, recipes, hasMore, filters, globalServings, showAllChips])
 
   // Fetch up to 3 pages in one go when image or client-side maxTime filtering
   // trims a batch, so the grid stays full while matches remain.
@@ -139,17 +216,24 @@ export default function RecipesPage({ user }) {
     return { added: sortRecipes(collected, activeFilters.sort), hasMore: more, nextOffset: offset }
   }, [])
 
-  const search = useCallback(async (activeFilters, ingredients) => {
+  const search = useCallback(async (activeFilters, ingredients, options = {}) => {
     const ing = ingredients ?? allIngredients
     if (ing.length < 1) return
+    const key = ingredientCacheKey(ing)
     const gen = queryRef.current.gen + 1
+    activeIngredientKeyRef.current = key
     queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset: 0, hasMore: false, gen }
     loadingMoreRef.current = false
+    listScrollRef.current = 0
+    pendingRestoreScrollRef.current = false
     setLoading(true)
     setLoadingMore(false)
     setLoadMoreError('')
     setError('')
-    setSelected(null)
+    if (!options.keepSelected) {
+      setSelected(null)
+      window.scrollTo(0, 0)
+    }
     try {
       const { added, hasMore: more, nextOffset } = await fetchBatch(ing, activeFilters, 0, [])
       if (!mountedRef.current || queryRef.current.gen !== gen) return
@@ -166,7 +250,10 @@ export default function RecipesPage({ user }) {
     } catch (err) {
       if (mountedRef.current && queryRef.current.gen === gen) setError(err.message)
     } finally {
-      if (mountedRef.current && queryRef.current.gen === gen) setLoading(false)
+      if (mountedRef.current && queryRef.current.gen === gen) {
+        setLoading(false)
+        setInitialDone(true)
+      }
     }
   }, [allIngredients.join(','), fetchBatch]) // eslint-disable-line
 
@@ -197,39 +284,58 @@ export default function RecipesPage({ user }) {
     }
   }, [fetchBatch, recipes])
 
-  // Initial search — waits for BOTH fridge AND pantry to finish loading
+  // Initial search — waits for BOTH fridge AND pantry to finish loading.
+  // Skips re-fetching when returning to /recipes with unchanged ingredients,
+  // and refreshes cleanly if ingredients changed while on another tab.
   useEffect(() => {
-    if (fridgeLoading || pantryLoading) return         // still loading
-    if (hasSearched.current) return                    // already fired
-    if (allIngredients.length < 1) return              // nothing to search
+    if (fridgeLoading || pantryLoading) return
 
-    hasSearched.current = true
-    const gen = queryRef.current.gen + 1
-    const ing = [...allIngredients]
-    const activeFilters = { ...startFilters }
-    queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset: 0, hasMore: false, gen }
+    if (allIngredients.length < 1) {
+      clearRecipesViewCache(user.id)
+      activeIngredientKeyRef.current = ''
+      hasSearched.current = false
+      listScrollRef.current = 0
+      pendingRestoreScrollRef.current = false
+      queryRef.current = { ingredients: [], filters, nextOffset: 0, hasMore: false, gen: queryRef.current.gen + 1 }
+      return
+    }
 
-    fetchBatch(ing, activeFilters, 0, [])
-      .then(({ added, hasMore: more, nextOffset }) => {
-        if (!mountedRef.current || queryRef.current.gen !== gen) return
-        queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset, hasMore: more, gen }
-        setRecipes(added)
-        setHasMore(more)
-        if (added.length === 0 && !more) {
-          toast({
-            type: 'info',
-            message: 'No recipes matched. Try adding more ingredients or loosening filters.',
-            duration: 5000,
-          })
-        }
-      })
-      .catch(err => {
-        if (mountedRef.current && queryRef.current.gen === gen) setError(err.message)
-      })
-      .finally(() => {
-        if (mountedRef.current && queryRef.current.gen === gen) setInitialDone(true)
-      })
-  }) // intentionally no dep array — runs after every render until hasSearched fires
+    if (!hasSearched.current) {
+      hasSearched.current = true
+      activeIngredientKeyRef.current = currentIngredientKey
+      const gen = queryRef.current.gen + 1
+      const ing = [...allIngredients]
+      const activeFilters = { ...filters }
+      queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset: 0, hasMore: false, gen }
+
+      fetchBatch(ing, activeFilters, 0, [])
+        .then(({ added, hasMore: more, nextOffset }) => {
+          if (!mountedRef.current || queryRef.current.gen !== gen) return
+          queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset, hasMore: more, gen }
+          setRecipes(added)
+          setHasMore(more)
+          if (added.length === 0 && !more) {
+            toast({
+              type: 'info',
+              message: 'No recipes matched. Try adding more ingredients or loosening filters.',
+              duration: 5000,
+            })
+          }
+        })
+        .catch(err => {
+          if (mountedRef.current && queryRef.current.gen === gen) setError(err.message)
+        })
+        .finally(() => {
+          if (mountedRef.current && queryRef.current.gen === gen) setInitialDone(true)
+        })
+      return
+    }
+
+    if (activeIngredientKeyRef.current && activeIngredientKeyRef.current !== currentIngredientKey) {
+      clearRecipesViewCache(user.id)
+      search(filters, allIngredients, { keepSelected: Boolean(selectedRef.current) })
+    }
+  }, [fridgeLoading, pantryLoading, currentIngredientKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-load the next batch when the user scrolls near the bottom.
   useEffect(() => {
@@ -345,7 +451,7 @@ export default function RecipesPage({ user }) {
           )}
 
           {/* BUG 2: Quick serving selector */}
-          {recipes.length > 0 && (
+          {!tooFewIngredients && recipes.length > 0 && (
             <div className="mb-4">
               <QuickServingSelector value={globalServings} onChange={setGlobalServings} />
             </div>
@@ -399,7 +505,7 @@ export default function RecipesPage({ user }) {
           fridgeItems={items}
           pantryStaples={staples}
           globalServings={globalServings}
-          onBack={() => setSelected(null)}
+          onBack={closeRecipe}
           isSaved={isSaved(selected.id)}
           onSave={() => handleSave(selected)}
           onCook={handleCook}
@@ -408,14 +514,14 @@ export default function RecipesPage({ user }) {
       )}
 
       {/* Recipe grid */}
-      {!showLoading && !selected && recipes.length > 0 && (
+      {!showLoading && !selected && !tooFewIngredients && recipes.length > 0 && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 fade-in">
             {recipes.map(recipe => (
               <RecipeCard
                 key={recipe.id}
                 recipe={recipe}
-                onClick={setSelected}
+                onClick={openRecipe}
                 isSaved={isSaved(recipe.id)}
                 onSave={() => handleSave(recipe)}
               />
