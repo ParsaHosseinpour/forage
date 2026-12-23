@@ -22,6 +22,7 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 - **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Offline viewing and editing covers **fridge and pantry staples only**: your last saved copy stays visible with its timestamp, and changes are queued and synced when you reconnect (sign-out warns before discarding unsynced changes). Other pages still need a connection and show a clear offline message instead of an empty screen. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
 - **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Error boundaries wrap the app and each page so one broken screen cannot take the whole app down, and navigating away resets the error. Each page sets its own tab title.
 - **Auth.** Email sign-up and sign-in, forgot-password flow, resend-confirmation flow.
+- **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, third-party services, immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or analytics cookies).
 
 ---
 
@@ -272,8 +273,8 @@ supabase_*.sql               # Migrations, run in the order listed above
 - Recipe count and nutrition data depend on which seed you run. TheMealDB alone (~320 recipes, no nutrition) is enough to demo but not for daily use; `scripts/import-foodcom.py` (522k+ recipes, real nutrition on the majority) is the recommended source for a real deployment. See "Seed the recipe database" above.
 - Offline viewing and editing covers **fridge and pantry staples only**: you can open Forage with no connection and edit your fridge and staples (changes queue and sync on reconnect), but recipes, saved recipes, planner, history and profile still load only when you are online.
 - Automated tests (Vitest + Playwright) run against an in-memory mock backend, not real Supabase data, and have not been run on a real phone or iOS.
-- `npm run lint` passes with 0 errors (2 minor `react-hooks/exhaustive-deps` warnings remain in `CookItModal.jsx` and `recipes/RecipePreviewModal.jsx`).
-- Fonts load from Google Fonts at runtime, so the app needs internet access to render them.
+- `npm run lint` passes with 0 errors and 0 warnings.
+- Fonts load from Google Fonts at runtime (when enabled in Cookie settings), so the app needs internet access to render them before they are cached.
 - The AI-generated Iranian recipes have no photos; they show illustrated placeholders.
 - Affiliate links open a single-item search per ingredient (platforms don't allow multi-item cart deep-linking without an approved Shoppable/Partner API).
 - Food.com's `CookTime` field sometimes bundles passive time (freezing, marinating) with active cooking, with no way to separate them at the data level. `scripts/import-foodcom.py` clamps anything over 4 hours to null rather than show a misleading "1440 min" badge, so a small number of recipes show no time estimate.
@@ -305,3 +306,6 @@ supabase_*.sql               # Migrations, run in the order listed above
 - [x] Error boundaries around the app and each page (resetting on navigation)
 - [x] Automated unit, component and end-to-end tests (`npm test`, `npm run test:e2e`)
 - [x] Dependency updates from `npm audit`
+- [x] GitHub Actions CI workflow (lint, unit tests, Playwright e2e)
+- [x] Vendor bundle splitting (keeps every page ready offline)
+- [x] Privacy policy page (`/privacy`) and cookie/storage consent settings

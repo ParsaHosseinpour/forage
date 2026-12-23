@@ -8,14 +8,20 @@ import PwaUpdater from './components/ui/PwaUpdater.jsx'
 import { isSupabaseConfigured } from './lib/supabaseConfig'
 import './lib/installPrompt'
 import ErrorBoundary from './components/ui/ErrorBoundary.jsx'
+import { initConsent } from './lib/consent'
+import { CookieConsentProvider } from './components/ui/CookieConsent.jsx'
+
+initConsent()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     {isSupabaseConfigured ? (
       <ErrorBoundary fullPage>
         <ToastProvider>
-          <App />
-          <PwaUpdater />
+          <CookieConsentProvider>
+            <App />
+            <PwaUpdater />
+          </CookieConsentProvider>
         </ToastProvider>
       </ErrorBoundary>
     ) : (

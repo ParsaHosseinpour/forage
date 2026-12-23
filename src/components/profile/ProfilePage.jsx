@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { LogOut, TriangleAlert } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
@@ -10,6 +11,7 @@ import { DIETS, SERVING_CHOICES, getPrefs, shownName } from '../../lib/preferenc
 import PageHeader from '../layout/PageHeader'
 import { useInstallPrompt } from '../../hooks/useInstallPrompt'
 import { signOutWithGuard } from '../../lib/signOut'
+import { useCookieConsent } from '../ui/cookieConsentContext'
 
 function Section({ title, description, children, tone = 'default' }) {
   const danger = tone === 'danger'
@@ -70,6 +72,7 @@ function Message({ kind, children }) {
 export default function ProfilePage({ user }) {
   const install = useInstallPrompt()
   const toast = useToast()
+  const { openSettings } = useCookieConsent()
   const saved = getPrefs(user)
 
   // ── Profile + recipe defaults ──────────────────────────────────────────
@@ -258,11 +261,26 @@ export default function ProfilePage({ user }) {
           </Button>
         </Section>
 
+        {/* Privacy & cookies */}
+        <Section
+          title="Privacy & cookies"
+          description="Control optional offline fridge storage and Google Fonts, or read how your data is handled."
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="secondary" onClick={openSettings}>
+              Cookie settings
+            </Button>
+            <Link to="/privacy" className="text-[15px] font-semibold underline underline-offset-4" style={{ color: 'var(--brand)' }}>
+              Privacy policy
+            </Link>
+          </div>
+        </Section>
+
         {/* Danger zone */}
         <Section
           tone="danger"
           title="Delete account"
-          description="Permanently deletes your account and everything in it: your fridge, saved recipes, meal plan, shopping list and cook history. This cannot be undone."
+          description="Permanently deletes your account and everything in it immediately from Forage: your fridge, saved recipes, meal plan, shopping list and cook history. Encrypted provider backups may linger briefly before expiring — see the Privacy policy for details."
         >
           {!confirmOpen ? (
             <Button variant="danger" className="!border-[var(--danger-soft)]" onClick={() => setConfirmOpen(true)}>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Produce from '../ui/Produce'
+import { useCookieConsent } from '../ui/cookieConsentContext'
 
 /* ── Demo data. Local only: nothing here touches the backend. ─────────── */
 const FRIDGE = ['Eggs', 'Tomatoes', 'Onion', 'Feta', 'Spinach', 'Rice', 'Chicken', 'Yogurt', 'Lemon', 'Lentils', 'Garlic']
@@ -249,6 +250,7 @@ function Closing() {
 }
 
 export default function LandingPage() {
+  const { openSettings } = useCookieConsent()
   useEffect(() => { document.title = 'Forage: cook what is already in your fridge' }, [])
   return (
     <div style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
@@ -262,7 +264,13 @@ export default function LandingPage() {
       <footer style={{ background: 'var(--ink)', color: '#fff' }}>
         <div className="max-w-6xl mx-auto px-5 py-8 flex flex-wrap items-center justify-between gap-4">
           <Wordmark light />
-          <Link to="/login" className="text-[15px] font-bold underline underline-offset-4">Sign in</Link>
+          <div className="flex flex-wrap items-center gap-6">
+            <Link to="/privacy" className="text-[15px] font-bold underline underline-offset-4">Privacy</Link>
+            <button type="button" onClick={openSettings} className="text-[15px] font-bold underline underline-offset-4">
+              Cookie settings
+            </button>
+            <Link to="/login" className="text-[15px] font-bold underline underline-offset-4">Sign in</Link>
+          </div>
         </div>
       </footer>
     </div>

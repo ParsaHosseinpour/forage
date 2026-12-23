@@ -8,6 +8,7 @@ const TITLES = {
   '/schedule': 'Planner',
   '/history':  'History',
   '/profile':  'Profile',
+  '/privacy':  'Privacy policy',
 }
 
 /** Sets the browser tab title from the current route. */

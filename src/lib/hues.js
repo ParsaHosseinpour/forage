@@ -9,6 +9,7 @@ export const HUES = {
   '/schedule': { hue: '#1E6B3E', ink: '#FFFFFF' },   // spinach
   '/history':  { hue: '#EA6A8E', ink: '#2B2118' },   // radish
   '/profile':  { hue: '#FFD23F', ink: '#2B2118' },
+  '/privacy':  { hue: '#FFD23F', ink: '#2B2118' },
 }
 
 export function hueFor(pathname) {

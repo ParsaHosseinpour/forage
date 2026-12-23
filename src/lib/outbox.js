@@ -1,3 +1,5 @@
+import { isOfflineStorageAllowed } from './consent'
+
 /**
  * Offline change queue and cache for the fridge and pantry staples.
  *
@@ -124,7 +126,7 @@ export function removeOp(userId, opId) {
 
 /** Last known server data, with the time it was saved. */
 export const readCache  = (userId, name) => (userId ? readJson(key(userId, `cache:${name}`), null) : null)
-export const writeCache = (userId, name, data) => userId && writeJson(key(userId, `cache:${name}`), { data, savedAt: Date.now() })
+export const writeCache = (userId, name, data) => userId && isOfflineStorageAllowed() && writeJson(key(userId, `cache:${name}`), { data, savedAt: Date.now() })
 
 /** Everything stored for a user. Called on sign-out so nothing lingers on a shared device. */
 export function clearUserData(userId) {

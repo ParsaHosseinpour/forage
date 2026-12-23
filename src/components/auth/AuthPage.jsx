@@ -230,6 +230,13 @@ export default function AuthPage() {
               </button>
             )}
           </div>
+
+          <p className="mt-5 text-xs" style={{ color: 'var(--ink-muted)' }}>
+            By signing in or creating an account, you agree to our{' '}
+            <Link to="/privacy" className="font-semibold underline underline-offset-2" style={{ color: 'var(--ink)' }}>
+              Privacy policy
+            </Link>.
+          </p>
         </div>
       </main>
     </div>
