@@ -1,67 +1,181 @@
-import { useState, useMemo } from 'react'
-import { Check, Trash2, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-react'
+import { useState, useMemo, useEffect } from 'react'
+import { Check, Trash2, Eye, EyeOff, ChevronDown, ChevronUp, Copy, ShoppingBag, ExternalLink } from 'lucide-react'
 import Button from '../ui/Button'
-import BuyIngredientsButton from '../ui/BuyIngredientsButton'
-import { getOrderableItems } from '../../lib/affiliateLinks'
+import BrandLogo from '../ui/BrandLogo'
+import InstacartListModal from './InstacartListModal'
+import { useStoreRegion } from '../../hooks/useStoreRegion'
+import {
+  buildAmazonSearchUrl,
+  buildInstacartHomeUrl,
+  copyToClipboard,
+  formatChecklistText,
+  getOrderableItems,
+  getRegionConfig,
+  getStoreDisclosureText,
+  REGIONS,
+} from '../../lib/shoppingLinks'
 import { IconTile } from '../ui/glyphs'
 
 // ── Single ingredient row ─────────────────────────────────────────────────────
 
-function IngRow({ ing, isChecked, onToggle, showingFridgeItems }) {
-  const ticked  = isChecked(ing.name)
+function IngRow({
+  ing,
+  rowKey,
+  isChecked,
+  onToggle,
+  showingFridgeItems,
+  region,
+  menuOpen,
+  onToggleMenu,
+  onCloseMenu,
+}) {
+  const [copiedInstacart, setCopiedInstacart] = useState(false)
+  const ticked = isChecked(ing.name)
   const inFridge = ing._inFridge
 
   // When showingFridgeItems is false, fridge items are hidden entirely
   if (inFridge && !showingFridgeItems) return null
 
+  const label = ing.original || ing.name
+  const menuId = `store-menu-${rowKey}`
+  const instacartUrl = buildInstacartHomeUrl(region)
+  const amazonUrl = buildAmazonSearchUrl(ing.name, region)
+  const regionConfig = getRegionConfig(region)
+
+  const handleInstacartItem = async () => {
+    const ok = await copyToClipboard(ing.name)
+    if (ok) {
+      setCopiedInstacart(true)
+      setTimeout(() => setCopiedInstacart(false), 2000)
+    }
+    window.open(instacartUrl, '_blank', 'noopener,noreferrer')
+  }
+
   return (
     <li
-      onClick={() => !inFridge && onToggle(ing.name)}
-      className="flex items-center gap-3 py-2.5 px-3 rounded-xl transition-all duration-150"
+      className="rounded-xl transition-colors duration-150"
       style={{
-        cursor:     inFridge ? 'default' : 'pointer',
         background: inFridge ? 'var(--brand-tint)'
                   : ticked   ? 'var(--bg-sunk)'
-                  :             'white',
-        border:    '1px solid var(--border)',
-        opacity:   (ticked && !inFridge) ? 0.55 : 1,
+                  :             'var(--surface)',
+        border:     '1px solid var(--border)',
+        opacity:    (ticked && !inFridge) ? 0.6 : 1,
       }}
     >
-      {/* Checkbox */}
-      <div
-        className="flex-shrink-0 w-5 h-5 rounded-full border flex items-center justify-center transition-all"
-        style={{
-          background:  inFridge ? 'var(--fresh)'
-                     : ticked   ? 'var(--ink-muted)'
-                     :             'white',
-          borderColor: inFridge ? 'var(--fresh)'
-                     : ticked   ? 'var(--ink-muted)'
-                     :             'var(--border)',
-        }}
-      >
-        {(ticked || inFridge) && <Check size={10} strokeWidth={3} style={{ color: 'white' }} />}
+      <div className="flex items-center gap-2 py-2 pl-3 pr-2">
+        <button
+          type="button"
+          onClick={() => {
+            if (inFridge) return
+            if (menuOpen) onCloseMenu()
+            onToggle(ing.name)
+          }}
+          disabled={inFridge}
+          aria-pressed={!inFridge ? ticked : undefined}
+          className="flex items-center gap-3 flex-1 min-w-0 text-left disabled:cursor-default"
+        >
+          {/* Checkbox */}
+          <span
+            className="flex-shrink-0 w-5 h-5 rounded-full border flex items-center justify-center transition-colors"
+            style={{
+              background:  inFridge ? 'var(--fresh)'
+                         : ticked   ? 'var(--ink-muted)'
+                         :             'var(--surface)',
+              borderColor: inFridge ? 'var(--fresh)'
+                         : ticked   ? 'var(--ink-muted)'
+                         :             'var(--border)',
+            }}
+            aria-hidden="true"
+          >
+            {(ticked || inFridge) && <Check size={10} strokeWidth={3} style={{ color: 'white' }} />}
+          </span>
+
+          {/* Text */}
+          <span
+            className="text-sm flex-1 min-w-0 truncate"
+            style={{
+              color:          inFridge ? 'var(--fresh)'
+                            : ticked   ? 'var(--ink-muted)'
+                            :             'var(--ink)',
+              textDecoration: ticked && !inFridge ? 'line-through' : 'none',
+              fontWeight:     inFridge ? 500 : 400,
+            }}
+          >
+            {label}
+          </span>
+        </button>
+
+        {/* "In fridge" badge */}
+        {inFridge && (
+          <span
+            className="text-xs flex-shrink-0 px-1.5 py-0.5 rounded mr-1"
+            style={{ background: 'var(--fresh-soft)', color: 'var(--fresh)' }}
+          >
+            In fridge
+          </span>
+        )}
+
+        {/* Quiet single-item store menu trigger (keeps row clean like a printed checklist) */}
+        {!inFridge && !ticked && (
+          <button
+            type="button"
+            onClick={() => onToggleMenu(rowKey)}
+            aria-expanded={menuOpen}
+            aria-controls={menuId}
+            aria-label={`Store options for ${ing.name}`}
+            className="flex-shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-lg transition-colors hover:bg-[var(--bg-sunk)]"
+            style={{
+              color: menuOpen ? 'var(--ink)' : 'var(--ink-muted)',
+              background: menuOpen ? 'var(--bg-sunk)' : 'transparent',
+            }}
+          >
+            <ShoppingBag size={15} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
 
-      {/* Text */}
-      <span
-        className="text-sm flex-1 min-w-0 truncate"
-        style={{
-          color:          inFridge ? 'var(--fresh)'
-                        : ticked   ? 'var(--ink-muted)'
-                        :             'var(--ink)',
-          textDecoration: ticked && !inFridge ? 'line-through' : 'none',
-          fontWeight:     inFridge ? 500 : 400,
-        }}
-      >
-        {ing.original || ing.name}
-      </span>
+      {/* Expandable per-item store options */}
+      {!inFridge && !ticked && menuOpen && (
+        <div
+          id={menuId}
+          role="group"
+          aria-label={`Store links for ${ing.name}`}
+          className="px-3 py-2.5 border-t flex flex-wrap items-center gap-2 fade-in"
+          style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+        >
+          <button
+            type="button"
+            onClick={handleInstacartItem}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors hover:bg-[var(--bg-sunk)]"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+          >
+            <BrandLogo brand="instacart" height={15} />
+            {copiedInstacart ? (
+              <>
+                <Check size={13} style={{ color: 'var(--fresh)' }} />
+                Copied — opened {regionConfig.instacartDomain}
+              </>
+            ) : (
+              <>Buy on Instacart</>
+            )}
+          </button>
 
-      {/* "In fridge" badge */}
-      {inFridge && (
-        <span className="text-xs flex-shrink-0 px-1.5 py-0.5 rounded"
-              style={{ background: 'var(--fresh-soft)', color: 'var(--fresh)' }}>
-          In fridge
-        </span>
+          <a
+            href={amazonUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors hover:bg-[var(--bg-sunk)]"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+          >
+            <BrandLogo brand="amazon" height={15} />
+            <span>Search on Amazon</span>
+            <ExternalLink size={12} style={{ color: 'var(--ink-muted)' }} />
+          </a>
+
+          <span className="text-xs ml-auto hidden sm:inline" style={{ color: 'var(--ink-muted)' }}>
+            {regionConfig.amazonDomain} · Instacart copies name
+          </span>
+        </div>
       )}
     </li>
   )
@@ -69,7 +183,18 @@ function IngRow({ ing, isChecked, onToggle, showingFridgeItems }) {
 
 // ── Per-recipe section ────────────────────────────────────────────────────────
 
-function RecipeSection({ title, ingredients, isChecked, onToggle, showingFridgeItems }) {
+function RecipeSection({
+  title,
+  sectionIndex,
+  ingredients,
+  isChecked,
+  onToggle,
+  showingFridgeItems,
+  region,
+  openRowKey,
+  onToggleMenu,
+  onCloseMenu,
+}) {
   const [collapsed, setCollapsed] = useState(false)
 
   const visibleCount = ingredients.filter(i => !i._inFridge || showingFridgeItems).length
@@ -80,14 +205,16 @@ function RecipeSection({ title, ingredients, isChecked, onToggle, showingFridgeI
   if (visibleCount === 0 && !showingFridgeItems) return null
 
   return (
-    <section className="rounded-2xl border overflow-hidden"
-             style={{ background: 'white', borderColor: 'var(--border)' }}>
-
+    <section
+      className="rounded-2xl border overflow-hidden"
+      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+    >
       {/* Section header */}
       <button
+        type="button"
         onClick={() => setCollapsed(v => !v)}
         className="w-full flex items-center justify-between px-4 py-3 text-left"
-        style={{ background: allTicked ? 'var(--brand-tint)' : 'white' }}
+        style={{ background: allTicked ? 'var(--brand-tint)' : 'var(--surface)' }}
       >
         <div className="flex items-center gap-2 min-w-0">
           {allTicked && <Check size={14} style={{ color: 'var(--fresh)', flexShrink: 0 }} />}
@@ -97,14 +224,18 @@ function RecipeSection({ title, ingredients, isChecked, onToggle, showingFridgeI
         </div>
         <div className="flex items-center gap-2 flex-shrink-0 ml-2">
           {needCount > 0 && (
-            <span className="text-xs px-2 py-0.5 rounded-full"
-                  style={{ background: 'var(--bg-sunk)', color: 'var(--ink-muted)' }}>
+            <span
+              className="text-xs px-2 py-0.5 rounded-full"
+              style={{ background: 'var(--bg-sunk)', color: 'var(--ink-muted)' }}
+            >
               {needCount} needed
             </span>
           )}
           {haveCount > 0 && (
-            <span className="text-xs px-2 py-0.5 rounded-full"
-                  style={{ background: 'var(--brand-tint)', color: 'var(--brand)' }}>
+            <span
+              className="text-xs px-2 py-0.5 rounded-full"
+              style={{ background: 'var(--brand-tint)', color: 'var(--brand)' }}
+            >
               {haveCount} in fridge
             </span>
           )}
@@ -116,13 +247,24 @@ function RecipeSection({ title, ingredients, isChecked, onToggle, showingFridgeI
 
       {/* Ingredient list */}
       {!collapsed && (
-        <ul className="px-3 pb-3 space-y-1.5 border-t" style={{ borderColor: 'var(--border)' }}>
-          <div className="pt-2" />
-          {ingredients.map((ing, i) => (
-            <IngRow key={`${ing.name}-${i}`} ing={ing}
-                    isChecked={isChecked} onToggle={onToggle}
-                    showingFridgeItems={showingFridgeItems} />
-          ))}
+        <ul className="px-3 pb-3 pt-2 space-y-1.5 border-t" style={{ borderColor: 'var(--border)' }}>
+          {ingredients.map((ing, i) => {
+            const rowKey = `${sectionIndex}-${i}`
+            return (
+              <IngRow
+                key={`${ing.name}-${i}`}
+                rowKey={rowKey}
+                ing={ing}
+                isChecked={isChecked}
+                onToggle={onToggle}
+                showingFridgeItems={showingFridgeItems}
+                region={region}
+                menuOpen={openRowKey === rowKey}
+                onToggleMenu={onToggleMenu}
+                onCloseMenu={onCloseMenu}
+              />
+            )
+          })}
         </ul>
       )}
     </section>
@@ -134,26 +276,57 @@ function RecipeSection({ title, ingredients, isChecked, onToggle, showingFridgeI
 export default function ShoppingList({
   byRecipe,
   need = [], have = [],
-  isChecked, onToggle, onClearAll, checkedCount, loading,
+  isChecked, onToggle, onClearAll, checkedCount, loading, online = true,
 }) {
   const [showFridgeItems, setShowFridgeItems] = useState(false)
+  const [openRowKey, setOpenRowKey] = useState(null)
+  const [instacartModalOpen, setInstacartModalOpen] = useState(false)
+  const [listCopied, setListCopied] = useState(false)
+  const [region, setRegion] = useStoreRegion()
 
-  // Items that are visible, not checked off, not already in fridge
+  // Close an expanded per-row store menu on Escape
+  useEffect(() => {
+    if (!openRowKey) return undefined
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setOpenRowKey(null)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [openRowKey])
+
+  // Items that are not checked off and not already in the fridge
   const orderableItems = useMemo(
     () => getOrderableItems(need, isChecked),
-    [need, isChecked]
+    [need, isChecked],
   )
 
-  const totalNeed   = need.length
-  const totalHave   = have.length
-  const allTicked   = totalNeed > 0 && checkedCount === totalNeed
+  const totalNeed    = need.length
+  const totalHave    = have.length
+  const missingCount = orderableItems.length
+  const allTicked    = totalNeed > 0 && checkedCount === totalNeed
+  const disclosure   = getStoreDisclosureText()
+
+  const handleCopyList = async () => {
+    const ok = await copyToClipboard(formatChecklistText(orderableItems))
+    if (ok) {
+      setListCopied(true)
+      setTimeout(() => setListCopied(false), 2000)
+    }
+  }
+
+  const handleToggleMenu = (rowKey) => {
+    setOpenRowKey(prev => (prev === rowKey ? null : rowKey))
+  }
 
   if (loading) {
     return (
       <div className="space-y-3 mt-2">
         {[...Array(4)].map((_, i) => (
-          <div key={i} className="h-24 rounded-2xl animate-pulse"
-               style={{ background: 'var(--bg-sunk)', animationDelay: `${i * 60}ms` }} />
+          <div
+            key={i}
+            className="h-24 rounded-2xl animate-pulse"
+            style={{ background: 'var(--bg-sunk)', animationDelay: `${i * 60}ms` }}
+          />
         ))}
       </div>
     )
@@ -187,64 +360,136 @@ export default function ShoppingList({
   }
 
   return (
-    <div className="fade-in space-y-6">
+    <div className="fade-in space-y-5">
 
-      {/* Summary bar + toggle */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
-          <span className="font-medium" style={{ color: 'var(--ink)' }}>
-            {totalNeed - checkedCount}
-          </span>
-          {' '}item{totalNeed - checkedCount !== 1 ? 's' : ''} to buy
-          {totalHave > 0 && (
-            <span> · <span style={{ color: 'var(--brand)' }}>{totalHave} already in fridge</span></span>
-          )}
-        </p>
+      {/* Clean Top Action Bar */}
+      <div
+        className="rounded-2xl border p-4 space-y-3"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
+            <span className="font-semibold tabular-nums" style={{ color: 'var(--ink)' }}>
+              {missingCount}
+            </span>
+            {' '}missing item{missingCount !== 1 ? 's' : ''} to buy
+            {totalHave > 0 && (
+              <span> · <span style={{ color: 'var(--brand)' }}>{totalHave} already in fridge</span></span>
+            )}
+          </p>
 
-        <div className="flex items-center gap-4">
-          {/* Fridge-items toggle */}
-          {totalHave > 0 && (
-            <button
-              onClick={() => setShowFridgeItems(v => !v)}
-              className="flex items-center gap-1.5 text-xs transition-colors"
-              style={{ color: showFridgeItems ? 'var(--brand)' : 'var(--ink-muted)' }}
+          <div className="flex items-center flex-wrap gap-3">
+            {/* Lightweight CA / US store region toggle */}
+            <div
+              role="group"
+              aria-label="Store region"
+              className="inline-flex items-center rounded-full border p-0.5 text-xs"
+              style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
             >
-              {showFridgeItems
-                ? <><EyeOff size={13} /> Hide fridge items</>
-                : <><Eye    size={13} /> Show items I already have</>}
-            </button>
-          )}
-          {checkedCount > 0 && (
-            <button onClick={onClearAll} className="text-xs transition-colors"
-                    style={{ color: 'var(--ink-muted)' }}>
-              Clear all
-            </button>
-          )}
+              {Object.values(REGIONS).map(({ code, shortLabel, label }) => {
+                const active = region === code
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={label}
+                    onClick={() => setRegion(code)}
+                    className="px-2.5 py-0.5 rounded-full font-semibold transition-colors"
+                    style={{
+                      background: active ? 'var(--ink)' : 'transparent',
+                      color:      active ? 'var(--surface)' : 'var(--ink-muted)',
+                    }}
+                  >
+                    {shortLabel}
+                  </button>
+                )
+              })}
+            </div>
+
+            {totalHave > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowFridgeItems(v => !v)}
+                className="flex items-center gap-1.5 text-xs transition-colors"
+                style={{ color: showFridgeItems ? 'var(--brand)' : 'var(--ink-muted)' }}
+              >
+                {showFridgeItems
+                  ? <><EyeOff size={13} /> Hide fridge items</>
+                  : <><Eye    size={13} /> Show items I already have</>}
+              </button>
+            )}
+
+            {checkedCount > 0 && (
+              <button
+                type="button"
+                onClick={onClearAll}
+                className="text-xs transition-colors hover:underline underline-offset-2"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                Clear all
+              </button>
+            )}
+          </div>
         </div>
+
+        {missingCount > 0 && (
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setInstacartModalOpen(true)}
+            >
+              <BrandLogo brand="instacart" height={15} onDark />
+              <span>Shop {missingCount} missing on Instacart</span>
+            </Button>
+
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={handleCopyList}
+            >
+              {listCopied
+                ? <><Check size={15} style={{ color: 'var(--fresh)' }} /> Copied</>
+                : <><Copy size={15} /> Copy list</>}
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Per-recipe sections */}
       <div className="space-y-3">
-        {[...byRecipe.entries()].map(([title, ingredients]) => (
+        {[...byRecipe.entries()].map(([title, ingredients], sectionIndex) => (
           <RecipeSection
             key={title}
             title={title}
+            sectionIndex={sectionIndex}
             ingredients={ingredients}
             isChecked={isChecked}
             onToggle={onToggle}
             showingFridgeItems={showFridgeItems}
+            region={region}
+            openRowKey={openRowKey}
+            onToggleMenu={handleToggleMenu}
+            onCloseMenu={() => setOpenRowKey(null)}
           />
         ))}
       </div>
 
-      {/* Affiliate buy banner — only shown when there are unchecked, non-fridge items */}
-      {orderableItems.length > 0 && (
-        <BuyIngredientsButton
-          ingredients={orderableItems}
-          variant="banner"
+      {/* Honest footer disclosure */}
+      <p className="text-xs leading-relaxed pt-1" style={{ color: 'var(--ink-muted)' }}>
+        {disclosure}
+      </p>
+
+      {/* Instacart shopping list preview / API modal */}
+      {instacartModalOpen && (
+        <InstacartListModal
+          items={orderableItems}
+          region={region}
+          online={online}
+          onClose={() => setInstacartModalOpen(false)}
         />
       )}
-
     </div>
   )
 }

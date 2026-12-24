@@ -217,6 +217,7 @@ export default function SavedPage({ user }) {
           onClearAll={clearAll}
           checkedCount={checkedCount}
           loading={listLoading}
+          online={online}
         />
       )}
 

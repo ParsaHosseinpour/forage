@@ -193,13 +193,13 @@ All automated tests use an in-memory mock backend (`e2e/support/backend.js` and 
 
 ### 7. Other environment variables (optional)
 
-These only control the affiliate "buy ingredients" links (set them in `.env.local` or on your host):
+These optional variables configure grocery store links and the future Instacart Developer Platform API hook in `src/lib/shoppingLinks.js` (set them in `.env.local` or on your host; leave blank for plain non-affiliate links):
 
 ```
-VITE_AFFILIATE_PLATFORMS=instacart,amazon
-VITE_INSTACART_AFFILIATE_ID=
-VITE_AMAZON_AFFILIATE_TAG=
-VITE_WALMART_AFFILIATE_ID=
+VITE_INSTACART_API_ENABLED=false
+VITE_INSTACART_IMPACT_ID=
+VITE_AMAZON_CA_TAG=
+VITE_AMAZON_US_TAG=
 ```
 
 ### 8. Deploy to Vercel
@@ -247,7 +247,7 @@ src/
 │   ├── ingredientSuggestions.js  # Autocomplete list with default unit/category
 │   ├── ingredientNormalize.js    # Name normalization helpers
 │   ├── recipeUtils.js       # Weighted match % / ingredient importance tiers
-│   ├── affiliateLinks.js    # Per-ingredient grocery search link builder
+│   ├── shoppingLinks.js     # Centralized grocery links, CA/US regions, and Instacart API hook
 │   ├── preferences.js       # Profile preferences stored in the auth user's metadata
 │   ├── hues.js              # Per-section colour map
 │   ├── fridgeConstants.js   # Categories and units

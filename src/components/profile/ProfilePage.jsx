@@ -12,6 +12,8 @@ import PageHeader from '../layout/PageHeader'
 import { useInstallPrompt } from '../../hooks/useInstallPrompt'
 import { signOutWithGuard } from '../../lib/signOut'
 import { useCookieConsent } from '../ui/cookieConsentContext'
+import { useStoreRegion } from '../../hooks/useStoreRegion'
+import { REGIONS } from '../../lib/shoppingLinks'
 
 function Section({ title, description, children, tone = 'default' }) {
   const danger = tone === 'danger'
@@ -73,6 +75,7 @@ export default function ProfilePage({ user }) {
   const install = useInstallPrompt()
   const toast = useToast()
   const { openSettings } = useCookieConsent()
+  const [storeRegion, setStoreRegion] = useStoreRegion()
   const saved = getPrefs(user)
 
   // ── Profile + recipe defaults ──────────────────────────────────────────
@@ -219,6 +222,24 @@ export default function ProfilePage({ user }) {
               Save preferences
             </Button>
           </form>
+        </Section>
+
+        {/* Shopping store region */}
+        <Section
+          title="Shopping links"
+          description="Choose which regional store domain Instacart and Amazon links open in this browser."
+        >
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Store region">
+            {Object.values(REGIONS).map((r) => (
+              <Choice
+                key={r.code}
+                active={storeRegion === r.code}
+                onClick={() => setStoreRegion(r.code)}
+              >
+                {r.label} ({r.shortLabel})
+              </Choice>
+            ))}
+          </div>
         </Section>
 
         {/* Password */}
