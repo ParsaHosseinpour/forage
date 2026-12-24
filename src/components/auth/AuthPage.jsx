@@ -149,29 +149,6 @@ export default function AuthPage() {
 
           <h1 className="text-5xl mb-8">{titles[mode]}</h1>
 
-          {mode !== 'forgot' && (
-            <>
-              <Button
-                type="button"
-                variant="secondary"
-                size="lg"
-                loading={googleLoading}
-                disabled={loading}
-                onClick={handleGoogleSignIn}
-                className="w-full"
-              >
-                <GoogleIcon />
-                Continue with Google
-              </Button>
-
-              <div className="flex items-center gap-3 my-5" aria-hidden="true">
-                <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
-                <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>or</span>
-                <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
-              </div>
-            </>
-          )}
-
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <Label htmlFor="email">Email</Label>
@@ -259,6 +236,29 @@ export default function AuthPage() {
               {mode === 'forgot' && 'Send reset link'}
             </Button>
           </form>
+
+          {mode !== 'forgot' && (
+            <>
+              <div className="flex items-center gap-3 my-5" aria-hidden="true">
+                <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+                <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>or</span>
+                <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                loading={googleLoading}
+                disabled={loading}
+                onClick={handleGoogleSignIn}
+                className="w-full"
+              >
+                <GoogleIcon />
+                Continue with Google
+              </Button>
+            </>
+          )}
 
           <div className="mt-6">
             {mode === 'forgot' ? (

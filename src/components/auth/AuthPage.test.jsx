@@ -25,9 +25,11 @@ beforeEach(() => {
 })
 
 describe('AuthPage Google sign-in', () => {
-  it('shows Continue with Google on sign in and sign up, and hides it on forgot password', () => {
+  it('shows Continue with Google below submit on sign in and sign up, and hides it on forgot password', () => {
     renderAuth('/login')
-    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
+    const submitBtn = screen.getByRole('button', { name: 'Sign in' })
+    const googleBtn = screen.getByRole('button', { name: 'Continue with Google' })
+    expect(submitBtn.compareDocumentPosition(googleBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /create an account/i }))
     expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
