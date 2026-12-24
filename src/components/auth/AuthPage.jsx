@@ -1,10 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { signIn, signUp, requestPasswordReset, resendConfirmationEmail } from '../../lib/supabase'
+import { signIn, signUp, signInWithGoogle, requestPasswordReset, resendConfirmationEmail } from '../../lib/supabase'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import { Eye, EyeOff, ArrowLeft } from 'lucide-react'
 import Produce from '../ui/Produce'
+
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+      <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+    </svg>
+  )
+}
 
 // mode: 'signin' | 'signup' | 'forgot'
 export default function AuthPage() {
@@ -15,6 +26,7 @@ export default function AuthPage() {
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
   const [loading, setLoading]   = useState(false)
+  const [googleLoading, setGoogleLoading] = useState(false)
   const [error, setError]       = useState('')
   const [success, setSuccess]   = useState('')
   // When sign-in fails because the email isn't confirmed yet, offer a resend button
@@ -52,6 +64,18 @@ export default function AuthPage() {
       }
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleGoogleSignIn = async () => {
+    resetMessages()
+    setGoogleLoading(true)
+    try {
+      const { error } = await signInWithGoogle()
+      if (error) throw error
+    } catch (err) {
+      setError(err.message || 'Could not start Google sign-in.')
+      setGoogleLoading(false)
     }
   }
 
@@ -124,6 +148,29 @@ export default function AuthPage() {
           </Link>
 
           <h1 className="text-5xl mb-8">{titles[mode]}</h1>
+
+          {mode !== 'forgot' && (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                loading={googleLoading}
+                disabled={loading}
+                onClick={handleGoogleSignIn}
+                className="w-full"
+              >
+                <GoogleIcon />
+                Continue with Google
+              </Button>
+
+              <div className="flex items-center gap-3 my-5" aria-hidden="true">
+                <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+                <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>or</span>
+                <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+              </div>
+            </>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -206,7 +253,7 @@ export default function AuthPage() {
               </p>
             )}
 
-            <Button type="submit" size="lg" loading={loading} className="w-full mt-2">
+            <Button type="submit" size="lg" loading={loading} disabled={googleLoading} className="w-full mt-2">
               {mode === 'signin' && 'Sign in'}
               {mode === 'signup' && 'Create account'}
               {mode === 'forgot' && 'Send reset link'}

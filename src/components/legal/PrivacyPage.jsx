@@ -99,6 +99,7 @@ export default function PrivacyPage({ user = null }) {
           <p>Forage relies on a small set of providers to run:</p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li><strong>Supabase</strong> for sign-in and database hosting.</li>
+            <li><strong>Google Sign-In</strong> (optional, only if you choose “Continue with Google”), which shares your Google account email and basic profile info with Supabase Auth to sign you in.</li>
             <li><strong>Vercel</strong> for web hosting and basic server/request logs.</li>
             <li><strong>Google Fonts</strong> (only if enabled in Cookie settings), which receives your IP address when fonts are requested.</li>
             <li><strong>External image hosts</strong> when a recipe displays a photo from its original dataset source.</li>
