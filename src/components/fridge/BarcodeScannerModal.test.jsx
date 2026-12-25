@@ -254,5 +254,33 @@ describe('BarcodeScannerModal', () => {
     const scanNowBtn = await screen.findByRole('button', { name: /scan now/i })
     await user.click(scanNowBtn)
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not decode/i)
+    expect(screen.getByText(/wasm crash/i)).toBeInTheDocument()
+  })
+
+  it('retries without resolution constraints on OverconstrainedError and shows Take photo fallback', async () => {
+    const err = Object.assign(new Error('bad dims'), { name: 'OverconstrainedError' })
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(err)
+      .mockResolvedValueOnce({ getTracks: () => [{ stop: vi.fn() }] })
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+
+    render(
+      <BarcodeScannerModal
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onManualAdd={vi.fn()}
+        loadDetector={vi.fn().mockResolvedValue({ detect: vi.fn().mockResolvedValue([]) })}
+        lookup={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText(/^scanning live$/i)).toBeInTheDocument()
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: /take photo/i })).toBeInTheDocument()
   })
 })

@@ -81,6 +81,20 @@ describe('barcodeLookup', () => {
 
     expect(
       normalizeBarcodeProduct({
+        code: '3017620422003',
+        product_name: 'Nutella',
+        quantity: '400 g e',
+        categories_tags: ['en:spreads', 'en:sweet-spreads'],
+      }),
+    ).toMatchObject({
+      name: 'Nutella',
+      quantity: '400',
+      unit: 'g',
+      category: 'pantry',
+    })
+
+    expect(
+      normalizeBarcodeProduct({
         code: '12345678',
         product_name: 'Organic Rolled Oats',
         quantity: '1kg',

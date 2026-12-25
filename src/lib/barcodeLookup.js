@@ -21,7 +21,8 @@ function normalizeQuantityString(rawQty) {
   if (!q) return ''
 
   // Strip trailing unit equivalents like "500 g (1.1 lb)" -> "500 g"
-  const primary = q.split(/[,/(]/)[0].trim()
+  // and European estimated-quantity marks like "400 g e" -> "400 g".
+  const primary = q.split(/[,/(]/)[0].trim().replace(/\s+[e℮]$/i, '').trim()
 
   const multiMatch = primary.match(/^(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$/i)
   if (multiMatch) {
