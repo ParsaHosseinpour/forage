@@ -17,9 +17,11 @@ import {
   BellRing,
   Volume2,
   Square,
+  Mic,
 } from 'lucide-react'
 import { useDialog } from '../../hooks/useDialog'
 import { useReadAloud, formatStepSpeechText } from '../../hooks/useReadAloud'
+import { useVoiceCommands } from '../../hooks/useVoiceCommands'
 import { extractTimers, formatCountdown } from '../../lib/cookTimers'
 import Button from '../ui/Button'
 
@@ -57,6 +59,7 @@ function playTimerChime() {
  * - Keeps the phone screen awake via Screen Wake Lock (graceful fallback)
  * - Shows one large, counter-readable instruction step at a time
  * - Reads steps aloud via Web Speech API with an optional auto-read toggle
+ * - Supports opt-in voice commands (next, back, repeat, pause, read)
  * - Auto-detects countdown timers in step text and keeps them running across steps
  * - Provides a slide-over ingredient checklist without losing your place
  */
@@ -148,6 +151,28 @@ export default function CookMode({
     },
     [totalSteps, stepIdx, autoRead, speaking, speakStepAt, stopSpeech],
   )
+
+  const handleVoiceCommand = useCallback(
+    (command) => {
+      if (command === 'next') {
+        if (!isLast) goToStep(stepIdx + 1)
+      } else if (command === 'back') {
+        if (!isFirst) goToStep(stepIdx - 1)
+      } else if (command === 'repeat') {
+        speakStepAt(stepIdx)
+      } else if (command === 'pause') {
+        stopSpeech()
+      } else if (command === 'play') {
+        if (!speaking) speakStepAt(stepIdx)
+      }
+    },
+    [isFirst, isLast, stepIdx, speaking, goToStep, speakStepAt, stopSpeech],
+  )
+
+  const voice = useVoiceCommands({
+    isSpeaking: speaking,
+    onCommand: handleVoiceCommand,
+  })
 
   // Keyboard navigation (ArrowLeft / ArrowRight) between steps.
   useEffect(() => {
@@ -251,9 +276,11 @@ export default function CookMode({
       goToStep(stepIdx + 1)
     } else if (onFinishCook) {
       stopSpeech()
+      voice.disable()
       onFinishCook()
     } else {
       stopSpeech()
+      voice.disable()
       onClose()
     }
   }
@@ -496,46 +523,134 @@ export default function CookMode({
               {currentStep.step}
             </p>
 
-            {/* Read aloud & auto-detected timers for this step */}
-            {((speechSupported && currentStep.step?.trim()) || stepTimers.length > 0) && (
+            {/* Read aloud, voice commands & auto-detected timers for this step */}
+            {((speechSupported && currentStep.step?.trim()) || voice.isSupported || voice.error || stepTimers.length > 0) && (
               <div className="mt-7 pt-5 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
-                {speechSupported && currentStep.step?.trim() && (
+                {((speechSupported && currentStep.step?.trim()) || voice.isSupported) && (
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={handleToggleRead}
-                      aria-pressed={speaking}
-                      aria-label={speaking ? 'Stop reading step aloud' : 'Read step aloud'}
-                      className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-bold border-2 transition-colors"
-                      style={{
-                        background: speaking ? 'var(--fresh)' : 'var(--bg)',
-                        borderColor: 'var(--ink)',
-                        color: speaking ? '#fff' : 'var(--ink)',
-                        boxShadow: '2px 2px 0 var(--ink)',
-                      }}
-                    >
-                      {speaking ? (
-                        <Square size={12} fill="currentColor" strokeWidth={2} />
-                      ) : (
-                        <Volume2 size={16} strokeWidth={2.2} />
-                      )}
-                      <span>{speaking ? 'Stop' : 'Read aloud'}</span>
-                    </button>
+                    {speechSupported && currentStep.step?.trim() && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleToggleRead}
+                          aria-pressed={speaking}
+                          aria-label={speaking ? 'Stop reading step aloud' : 'Read step aloud'}
+                          className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-bold border-2 transition-colors"
+                          style={{
+                            background: speaking ? 'var(--fresh)' : 'var(--bg)',
+                            borderColor: 'var(--ink)',
+                            color: speaking ? '#fff' : 'var(--ink)',
+                            boxShadow: '2px 2px 0 var(--ink)',
+                          }}
+                        >
+                          {speaking ? (
+                            <Square size={12} fill="currentColor" strokeWidth={2} />
+                          ) : (
+                            <Volume2 size={16} strokeWidth={2.2} />
+                          )}
+                          <span>{speaking ? 'Stop' : 'Read aloud'}</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={handleToggleAutoRead}
-                      aria-pressed={autoRead}
-                      className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full text-xs sm:text-sm font-bold border-[1.5px] transition-colors"
-                      style={{
-                        background: autoRead ? 'var(--saffron)' : 'var(--bg)',
-                        borderColor: autoRead ? 'var(--ink)' : 'var(--border)',
-                        color: 'var(--ink)',
-                      }}
-                    >
-                      {autoRead && <Check size={14} strokeWidth={2.75} />}
-                      <span>Auto-read</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleAutoRead}
+                          aria-pressed={autoRead}
+                          className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full text-xs sm:text-sm font-bold border-[1.5px] transition-colors"
+                          style={{
+                            background: autoRead ? 'var(--saffron)' : 'var(--bg)',
+                            borderColor: autoRead ? 'var(--ink)' : 'var(--border)',
+                            color: 'var(--ink)',
+                          }}
+                        >
+                          {autoRead && <Check size={14} strokeWidth={2.75} />}
+                          <span>Auto-read</span>
+                        </button>
+                      </>
+                    )}
+
+                    {voice.isSupported && (
+                      <button
+                        type="button"
+                        onClick={voice.toggle}
+                        aria-pressed={voice.enabled}
+                        className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full text-xs sm:text-sm font-bold border-[1.5px] transition-colors"
+                        style={{
+                          background: voice.enabled ? 'var(--ink)' : 'var(--bg)',
+                          borderColor: voice.enabled ? 'var(--ink)' : 'var(--border)',
+                          color: voice.enabled ? 'var(--bg)' : 'var(--ink)',
+                        }}
+                      >
+                        <Mic size={14} strokeWidth={2.25} />
+                        <span>Voice commands</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(voice.lastHeard || voice.enabled || voice.error) && (
+                  <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2">
+                    {voice.lastHeard ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border"
+                        style={{
+                          background: 'var(--bg)',
+                          borderColor: 'var(--fresh)',
+                          color: 'var(--fresh)',
+                        }}
+                      >
+                        <Check size={12} strokeWidth={2.75} />
+                        <span>Heard: &ldquo;{voice.lastHeard}&rdquo;</span>
+                      </span>
+                    ) : voice.enabled && voice.pausedForSpeech ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border"
+                        style={{
+                          background: 'var(--bg)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--ink-muted)',
+                        }}
+                      >
+                        Paused while reading…
+                      </span>
+                    ) : voice.enabled && voice.error ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border"
+                        style={{
+                          background: 'var(--bg)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--ink-muted)',
+                        }}
+                      >
+                        {voice.error}
+                      </span>
+                    ) : voice.enabled && voice.listening ? (
+                      <span
+                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold border"
+                        style={{
+                          background: 'var(--bg)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--ink-muted)',
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2 h-2 rounded-full animate-pulse flex-shrink-0"
+                          style={{ background: 'var(--tomato)' }}
+                        />
+                        <span>Listening · &ldquo;next&rdquo;, &ldquo;back&rdquo;, &ldquo;repeat&rdquo;, &ldquo;pause&rdquo;</span>
+                      </span>
+                    ) : voice.error ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border"
+                        style={{
+                          background: 'var(--bg)',
+                          borderColor: 'var(--tomato)',
+                          color: 'var(--tomato)',
+                        }}
+                      >
+                        {voice.error}
+                      </span>
+                    ) : null}
                   </div>
                 )}
 

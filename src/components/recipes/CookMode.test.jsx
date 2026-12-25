@@ -185,4 +185,70 @@ describe('CookMode', () => {
       Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: originalUtterance })
     }
   })
+
+  it('hides Voice commands toggle when SpeechRecognition is unavailable', () => {
+    render(
+      <CookMode
+        title="Test Stew"
+        steps={steps}
+        ingredients={ingredients}
+        onClose={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Voice commands' })).not.toBeInTheDocument()
+  })
+
+  it('enables opt-in Voice commands, navigates steps, flashes heard confirmation, and aborts on unmount', () => {
+    const instances = []
+    class MockRecognition {
+      constructor() {
+        this.onstart = null
+        this.onresult = null
+        this.onerror = null
+        this.onend = null
+        this.start = vi.fn(() => this.onstart?.())
+        this.abort = vi.fn()
+        instances.push(this)
+      }
+      emitFinal(transcript) {
+        this.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript } }],
+        })
+      }
+    }
+
+    const original = window.SpeechRecognition
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: MockRecognition })
+
+    try {
+      const { unmount } = render(
+        <CookMode
+          title="Test Stew"
+          steps={steps}
+          ingredients={ingredients}
+          onClose={vi.fn()}
+        />
+      )
+
+      const toggleBtn = screen.getByRole('button', { name: 'Voice commands' })
+      expect(toggleBtn).toHaveAttribute('aria-pressed', 'false')
+      expect(instances).toHaveLength(0)
+
+      fireEvent.click(toggleBtn)
+      expect(toggleBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByText('Listening · \u201cnext\u201d, \u201cback\u201d, \u201crepeat\u201d, \u201cpause\u201d')).toBeInTheDocument()
+
+      act(() => {
+        instances[0].emitFinal('next')
+      })
+      expect(screen.getByText('Simmer the stew gently for 20 seconds to warm through.')).toBeInTheDocument()
+      expect(screen.getByText('Heard: \u201cnext\u201d')).toBeInTheDocument()
+
+      unmount()
+      expect(instances[0].abort).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: original })
+    }
+  })
 })
