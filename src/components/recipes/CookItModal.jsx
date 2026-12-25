@@ -127,7 +127,7 @@ export default function CookItModal({
         {/* Instruction */}
         {computedPlan.length > 0 && (
           <p className="px-6 pb-3 text-xs flex-shrink-0" style={{ color: 'var(--ink-muted)' }}>
-            Edit any quantity before confirming. Pantry staples are excluded.
+            Edit any quantity before confirming. Untracked pantry staples are excluded.
           </p>
         )}
 
@@ -234,6 +234,14 @@ export default function CookItModal({
                         )}
                       </div>
                     </div>
+
+                    {/* Shortfall warning */}
+                    {canCompute && willDelete && remaining < 0 && (
+                      <p className="text-xs mt-1.5 flex items-center gap-1" style={{ color: 'var(--danger)' }}>
+                        <AlertTriangle size={11} className="flex-shrink-0" />
+                        Short by {formatQty(Math.abs(remaining), fridgeItem.unit)} — will remove all remaining.
+                      </p>
+                    )}
 
                     {/* Estimate note */}
                     {typicalNote && typicalNote !== 'manual override' && (

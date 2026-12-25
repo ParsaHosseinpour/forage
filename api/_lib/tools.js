@@ -363,6 +363,15 @@ export function createToolHandlers({ supabase, user }) {
 
         for (const item of plan) {
           if (item.canCompute && item.willDelete) {
+            const prevQty = item.fridgeItem.quantity != null ? Number(item.fridgeItem.quantity) : null
+            const unitLabel = item.fridgeItem.unit || ''
+            const hasShortfall = item.remaining < 0
+            const shortBy = hasShortfall ? Math.round(Math.abs(item.remaining) * 100) / 100 : 0
+            const shortfallNote = hasShortfall
+              ? `Shortfall: only ${formatQty(prevQty, unitLabel)} in fridge, recipe needs ${formatQty(item.deductedQty, unitLabel)} (short by ${formatQty(shortBy, unitLabel)}); removes all remaining.`
+              : null
+            const combinedNote = [item.typicalNote, shortfallNote].filter(Boolean).join(' ')
+
             if (!dry_run) {
               const { error: delErr } = await supabase
                 .from('fridge_items')
@@ -375,12 +384,13 @@ export function createToolHandlers({ supabase, user }) {
             deductions.push({
               ingredient: item.fridgeItem.name,
               action: 'deleted',
-              previous_quantity: item.fridgeItem.quantity != null ? Number(item.fridgeItem.quantity) : null,
+              previous_quantity: prevQty,
               deducted_quantity: item.deductedQty,
               remaining_quantity: 0,
-              unit: item.fridgeItem.unit || '',
+              unit: unitLabel,
               estimated: item.isEstimated,
-              ...(item.typicalNote ? { note: item.typicalNote } : {}),
+              ...(hasShortfall ? { shortfall: true, short_by: shortBy } : {}),
+              ...(combinedNote ? { note: combinedNote } : {}),
             })
           } else if (item.canCompute) {
             const nextQty = Math.round(item.remaining * 100) / 100

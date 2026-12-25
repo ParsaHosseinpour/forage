@@ -631,7 +631,60 @@ describe('Dec 25 bug-report regressions', () => {
       action: 'deleted',
       previous_quantity: 100,
       deducted_quantity: 500,
+      shortfall: true,
+      short_by: 400,
     })
+    expect(dry.deductions.find((d) => d.ingredient === 'Ground Beef').note).toContain('short by 400 g')
+  })
+
+  it('matches cheese varieties and herb leaves while guarding cream cheese/curry leaf, and refuses 1 + 125 unitless sums', async () => {
+    const { ingredientMatches } = await import('../src/lib/ingredientMatch.js')
+    expect(ingredientMatches('Mozzarella', 'Mozzarella cheese')).toBe(true)
+    expect(ingredientMatches('Parmesan', 'Parmesan cheese')).toBe(true)
+    expect(ingredientMatches('Feta', 'Feta cheese')).toBe(true)
+    expect(ingredientMatches('Basil', 'Basil leaves')).toBe(true)
+    expect(ingredientMatches('Mint', 'Mint leaves')).toBe(true)
+    expect(ingredientMatches('Cream', 'Cream cheese')).toBe(false)
+    expect(ingredientMatches('Cottage', 'Cottage cheese')).toBe(false)
+    expect(ingredientMatches('Curry', 'Curry leaf')).toBe(false)
+
+    const supabase = createMockSupabase({
+      fridge: [{ id: 'm1', user_id: USER.id, name: 'Mozzarella', quantity: 200, unit: 'g', category: 'dairy' }],
+      staples: [],
+      saved: [
+        {
+          user_id: USER.id,
+          recipe_id: 1077,
+          recipe_json: {
+            id: 1077,
+            title: 'Crafty Crescent Lasagna',
+            extendedIngredients: [
+              { name: 'tomato paste', original: '1 tomato paste', amount: 1, unit: '' },
+              { name: 'Mozzarella cheese', original: '150 g Mozzarella cheese', amount: 150, unit: 'g' },
+            ],
+          },
+        },
+        {
+          user_id: USER.id,
+          recipe_id: 1039,
+          recipe_json: {
+            id: 1039,
+            title: 'English Pub Beef & Kidney Stew',
+            extendedIngredients: [
+              { name: 'tomato paste', original: '125 tomato paste', amount: 125, unit: '' },
+            ],
+          },
+        },
+      ],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+    const list = JSON.parse((await tools.get_shopping_list({ weeks: 2 })).content[0].text)
+
+    // Mozzarella cheese is covered by Mozzarella in fridge
+    expect(list.items.some((i) => /mozzarella/i.test(i.name))).toBe(false)
+    // Unitless 1 and 125 must NOT be summed into 126
+    const paste = list.items.find((i) => /tomato paste/i.test(i.name))
+    expect(paste.display).toBe('1 + 125')
   })
 
   it('deducts tracked-quantity staples, converts tsp spices to grams with estimates, and never wipes salt for "To taste"', async () => {

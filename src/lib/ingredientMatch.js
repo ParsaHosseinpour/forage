@@ -15,15 +15,24 @@ const COMPOUND_EXACT = new Set([
 // When a multi-word ingredient ends in one of these head nouns, it is a
 // fundamentally different product from its modifier (e.g. "beef broth" != "beef",
 // "olive oil" != "olive", "tomato paste" != "tomato", "garlic powder" != "garlic").
+// Note: 'cheese' and 'leaf' are intentionally omitted so varieties like
+// "Mozzarella" <-> "Mozzarella cheese" and "Basil" <-> "Basil leaves" match.
 const DERIVED_HEAD_NOUNS = new Set([
   'broth', 'stock', 'bouillon', 'soup', 'consomme', 'gravy',
   'sauce', 'paste', 'puree', 'powder', 'granule', 'seasoning', 'rub', 'mix',
   'extract', 'essence', 'vinegar', 'wine', 'beer', 'cider', 'water',
-  'oil', 'butter', 'milk', 'cream', 'cheese', 'yogurt', 'yoghurt',
+  'oil', 'butter', 'milk', 'cream', 'yogurt', 'yoghurt',
   'jam', 'jelly', 'syrup', 'glaze', 'wash', 'salt', 'sugar', 'flour', 'starch',
   'chip', 'cracker', 'noodle', 'pasta', 'bread', 'bun', 'cake', 'cookie',
-  'cube', 'seed', 'flake', 'leaf', 'tea', 'coffee', 'soda', 'ice',
+  'cube', 'seed', 'flake', 'tea', 'coffee', 'soda', 'ice',
   'juice', 'zest', 'peel', 'rind', 'drink',
+])
+
+// Compounds where a bare modifier must NOT match the compound (e.g. "cream" != "cream cheese",
+// "curry" != "curry leaf", "goat" != "goat cheese").
+const COMPOUND_REQUIRE_HEAD = new Set([
+  'cream cheese', 'cottage cheese', 'blue cheese', 'goat cheese', 'mac and cheese',
+  'curry leaf', 'bay leaf',
 ])
 
 const SYNONYM_GROUPS = [
@@ -176,6 +185,10 @@ function matchScore(a, b) {
   const shorter = f.length < r.length ? f : r
   if (COMPOUND_EXACT.has(longer)) {
     if (!(longer.startsWith(`${shorter} `) || longer === shorter)) return 0
+  }
+  if (COMPOUND_REQUIRE_HEAD.has(longer) && shorter !== longer) {
+    const head = longer.split(' ').pop()
+    if (!shorter.split(' ').includes(head)) return 0
   }
   if (hasDerivedHeadMismatch(shorter, longer)) return 0
 

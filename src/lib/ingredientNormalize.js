@@ -27,6 +27,7 @@ export function normalizeIngredient(name) {
   n = n.replace(/potatoes$/, 'potato')
   n = n.replace(/berries$/,  'berry')
   n = n.replace(/chillies$/, 'chilli')
+  n = n.replace(/leaves$/,   'leaf')
   // Simple plural: strip trailing s when stem >= 4 chars and not already ending in ss or us
   if (n.length >= 4 && n.endsWith('s') && !n.endsWith('ss') && !n.endsWith('us')) {
     n = n.slice(0, -1)

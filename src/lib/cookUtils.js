@@ -566,8 +566,16 @@ export function mergeShoppingEntry(existing, incoming, recipeLabel) {
     return existing
   }
 
+  // Do not sum two unitless numbers whose magnitudes differ by 10x or more
+  // (e.g. "1 tomato paste" + "125 tomato paste" likely have different missing units).
+  const bothUnitless = !exUnit && !inUnit
+  const ratio = bothUnitless && exAmt > 0 && inAmt > 0
+    ? Math.max(exAmt, inAmt) / Math.min(exAmt, inAmt)
+    : 1
+  const safeToSum = !bothUnitless || ratio < 10
+
   // Prefer exact same-dimension conversions (do not invent density guesses on a shopping list)
-  const conv = convertUnits(inAmt, inUnit, exUnit, existing.name)
+  const conv = safeToSum ? convertUnits(inAmt, inUnit, exUnit, existing.name) : null
   if (conv && !conv.isEstimated) {
     const sum = parseFloat((exAmt + conv.value).toFixed(2))
     existing.amount = sum
