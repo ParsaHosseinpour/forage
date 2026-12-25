@@ -50,12 +50,22 @@ function IngredientMeter({ used, missed }) {
 
 export function RecipeCardSkeleton() {
   return (
-    <div>
-      <div className="aspect-[4/3] rounded-[10px] animate-pulse" style={{ background: 'var(--bg-sunk)' }} />
-      <div className="pt-3.5 space-y-3">
-        <div className="h-4 rounded animate-pulse" style={{ background: 'var(--bg-sunk)', width: '80%' }} />
-        <div className="h-3 rounded animate-pulse" style={{ background: 'var(--bg-sunk)', width: '55%' }} />
-        <div className="h-2 rounded animate-pulse mt-4" style={{ background: 'var(--bg-sunk)' }} />
+    <div aria-hidden="true" data-testid="skeleton">
+      <div
+        className="aspect-[4/3] rounded-[10px] skeleton-shimmer"
+        style={{ border: '2px solid var(--border)' }}
+      />
+      <div className="pt-3.5 space-y-2.5">
+        <div className="h-5 rounded-[5px] skeleton-shimmer" style={{ width: '82%' }} />
+        <div className="flex gap-3">
+          <div className="h-3.5 rounded-[4px] skeleton-shimmer" style={{ width: '24%' }} />
+          <div className="h-3.5 rounded-[4px] skeleton-shimmer" style={{ width: '16%' }} />
+        </div>
+        <div className="flex gap-[3px] pt-2">
+          {Array.from({ length: 6 }, (_, i) => (
+            <span key={i} className="h-2.5 flex-1 rounded-[3px] skeleton-shimmer" />
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -66,7 +76,7 @@ export function RecipeCardSkeleton() {
  * the ingredient meter underneath. The photo and the title are separate
  * buttons so the save button is never nested inside another button.
  */
-export default function RecipeCard({ recipe, onClick, isSaved = false, onSave }) {
+export default function RecipeCard({ recipe, onClick, isSaved = false, onSave, priority = false }) {
   const used   = recipe.usedIngredientCount   ?? recipe.usedIngredients?.length   ?? 0
   const missed = recipe.missedIngredientCount ?? recipe.missedIngredients?.length ?? 0
   const open   = () => onClick(recipe)
@@ -80,7 +90,16 @@ export default function RecipeCard({ recipe, onClick, isSaved = false, onSave })
             style={{ background: 'var(--bg-sunk)', border: '2px solid var(--ink)' }}
           >
             {recipe.image
-              ? <img src={recipe.image} alt="" loading="lazy" className="w-full h-full object-cover" />
+              ? (
+                <img
+                  src={recipe.image}
+                  alt=""
+                  loading={priority ? 'eager' : 'lazy'}
+                  decoding="async"
+                  fetchPriority={priority ? 'high' : undefined}
+                  className="w-full h-full object-cover"
+                />
+              )
               : <Produce name={produceKey(recipe.title) ?? 'Tomatoes'} size={84} />}
           </div>
         </button>

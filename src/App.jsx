@@ -21,11 +21,14 @@ import SyncNotifier from './components/ui/SyncNotifier'
 import CookieBanner from './components/ui/CookieBanner'
 import CookieSettingsModal from './components/ui/CookieSettingsModal'
 import { useSyncManager } from './hooks/useSyncManager'
+import { useRecipesPrefetch } from './hooks/useRecipesPrefetch'
+import LoadingScreen from './components/ui/LoadingScreen'
 
 function ProtectedLayout({ user }) {
   usePageTitle()
   useSyncManager(user.id)
   const { pathname } = useLocation()
+  useRecipesPrefetch(user, { activePath: pathname })
   const { hue, ink } = hueFor(pathname)
   const [slot, setSlot] = useState(null)
 
@@ -59,11 +62,7 @@ export default function App() {
   const { user, loading, passwordRecovery, clearPasswordRecovery } = useAuth()
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--bg)' }}>
-        <span className="spinner" style={{ color: 'var(--brand)', width: 28, height: 28 }} />
-      </div>
-    )
+    return <LoadingScreen subtitle="Opening your kitchen…" />
   }
 
   // Supabase establishes a temporary session the moment the user clicks the

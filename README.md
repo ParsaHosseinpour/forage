@@ -96,6 +96,7 @@ supabase_step21_delete_account.sql  # delete_my_account() RPC, required for "Del
 supabase_step22_recipe_pagination.sql # adds p_offset pagination to search_by_ingredients()
 supabase_step23_recipe_ranking_and_images.sql # ranks by match ratio, excludes imageless recipes, re-grants execute (supersedes step 22)
 supabase_step24_security_hardening.sql # pins function search_path, revokes trigger RPC execute, hardens RLS & initPlan
+supabase_step25_search_performance.sql # pre-normalizes recipes.norm_ingredients & materializes search CTEs (~40x faster)
 ```
 
 > The three ingredient-normalization files all define the same `normalize_ingredient()` function. They were iterated on in the same pass and are all safe to run (`create or replace`), but `supabase_step15_migration.sql` is the authoritative final version.
@@ -186,7 +187,7 @@ npm run dev
 ### 6. Run tests
 
 ```bash
-npm test                                               # 254 Vitest unit & component tests
+npm test                                               # 264 Vitest unit & component tests
 npm run test:e2e                                       # Playwright e2e against the built app
 PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run test:e2e   # if using a preinstalled Chromium
 ```

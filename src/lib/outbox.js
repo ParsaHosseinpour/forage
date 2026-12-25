@@ -125,8 +125,16 @@ export function removeOp(userId, opId) {
 }
 
 /** Last known server data, with the time it was saved. */
+export const CACHE_EVENT = 'forage:cache-updated'
 export const readCache  = (userId, name) => (userId ? readJson(key(userId, `cache:${name}`), null) : null)
-export const writeCache = (userId, name, data) => userId && isOfflineStorageAllowed() && writeJson(key(userId, `cache:${name}`), { data, savedAt: Date.now() })
+export function writeCache(userId, name, data) {
+  if (!userId || !isOfflineStorageAllowed()) return false
+  writeJson(key(userId, `cache:${name}`), { data, savedAt: Date.now() })
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CACHE_EVENT, { detail: { userId, name } }))
+  }
+  return true
+}
 
 /** Everything stored for a user. Called on sign-out so nothing lingers on a shared device. */
 export function clearUserData(userId) {

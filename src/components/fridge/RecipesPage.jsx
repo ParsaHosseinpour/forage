@@ -11,15 +11,19 @@ import { findRecipes, RECIPE_PAGE_SIZE } from '../../lib/recipeEngine'
 import { sortRecipes } from '../../lib/recipeDb'
 import {
   ingredientCacheKey,
+  filtersCacheKey,
   getRecipesViewCache,
   setRecipesViewCache,
   updateRecipesViewScroll,
   clearRecipesViewCache,
+  runDedupedInitialSearch,
+  fetchRecipeBatch,
 } from '../../lib/recipesViewCache'
 import RecipeCard, { RecipeCardSkeleton } from '../recipes/RecipeCard'
 import RecipeDetail from '../recipes/RecipeDetail'
 import FilterBar from '../recipes/FilterBar'
 import Button from '../ui/Button'
+import LoadingScreen, { LoadingMoreIndicator } from '../ui/LoadingScreen'
 import { IconTile } from '../ui/glyphs'
 import { getPrefs } from '../../lib/preferences'
 import { useBackToClose } from '../../hooks/useBackToClose'
@@ -121,6 +125,7 @@ export default function RecipesPage({ user }) {
   const pendingRestoreScrollRef = useRef(Boolean(initialCache && !location.state?.cookAgain && (initialCache.scrollY ?? 0) > 0))
   const activeIngredientKeyRef  = useRef(initialCache?.ingredientKey ?? '')
   const selectedRef             = useRef(selected)
+  const recipesRef              = useRef(recipes)
   const queryRef                = useRef({
     ingredients: initialCache?.ingredients ?? [],
     filters:     initialCache?.filters ?? startFilters,
@@ -132,6 +137,10 @@ export default function RecipesPage({ user }) {
   useEffect(() => {
     selectedRef.current = selected
   }, [selected])
+
+  useEffect(() => {
+    recipesRef.current = recipes
+  }, [recipes])
 
   const openRecipe = useCallback((recipe) => {
     const y = window.scrollY ?? 0
@@ -192,29 +201,17 @@ export default function RecipesPage({ user }) {
     })
   }, [user.id, initialDone, loading, fridgeLoading, pantryLoading, recipes, hasMore, filters, globalServings, showAllChips])
 
-  // Fetch up to 3 pages in one go when image or client-side maxTime filtering
-  // trims a batch, so the grid stays full while matches remain.
-  const fetchBatch = useCallback(async (ing, activeFilters, startOffset, existingIds) => {
-    let offset = startOffset
-    let more = true
-    const collected = []
-    const seen = new Set(existingIds)
-    let tries = 0
-
-    while (more && collected.length < RECIPE_PAGE_SIZE && tries < 3) {
-      const res = await findRecipes(ing, activeFilters, { limit: RECIPE_PAGE_SIZE, offset })
-      tries += 1
-      offset = res.nextOffset
-      more = res.hasMore
-      for (const r of res.recipes) {
-        if (!seen.has(r.id)) {
-          seen.add(r.id)
-          collected.push(r)
-        }
-      }
-    }
-    return { added: sortRecipes(collected, activeFilters.sort), hasMore: more, nextOffset: offset }
-  }, [])
+  const fetchBatch = useCallback((ing, activeFilters, startOffset, existingIds) => (
+    fetchRecipeBatch({
+      findRecipes,
+      sortRecipes,
+      pageSize: RECIPE_PAGE_SIZE,
+      ingredients: ing,
+      filters: activeFilters,
+      startOffset,
+      existingIds,
+    })
+  ), [])
 
   const search = useCallback(async (activeFilters, ingredients, options = {}) => {
     const ing = ingredients ?? allIngredients
@@ -264,7 +261,7 @@ export default function RecipesPage({ user }) {
     setLoadingMore(true)
     setLoadMoreError('')
     try {
-      const existingIds = recipes.map(r => r.id)
+      const existingIds = recipesRef.current.map(r => r.id)
       const { added, hasMore: more, nextOffset } = await fetchBatch(q.ingredients, q.filters, q.nextOffset, existingIds)
       if (!mountedRef.current || queryRef.current.gen !== q.gen) return
       queryRef.current = { ...q, nextOffset, hasMore: more }
@@ -282,11 +279,12 @@ export default function RecipesPage({ user }) {
         setLoadingMore(false)
       }
     }
-  }, [fetchBatch, recipes])
+  }, [fetchBatch])
 
   // Initial search — waits for BOTH fridge AND pantry to finish loading.
   // Skips re-fetching when returning to /recipes with unchanged ingredients,
-  // and refreshes cleanly if ingredients changed while on another tab.
+  // reuses any in-flight background prefetch, and refreshes cleanly if
+  // ingredients changed while on another tab.
   useEffect(() => {
     if (fridgeLoading || pantryLoading) return
 
@@ -306,9 +304,15 @@ export default function RecipesPage({ user }) {
       const gen = queryRef.current.gen + 1
       const ing = [...allIngredients]
       const activeFilters = { ...filters }
+      const fKey = filtersCacheKey(activeFilters)
       queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset: 0, hasMore: false, gen }
 
-      fetchBatch(ing, activeFilters, 0, [])
+      runDedupedInitialSearch(
+        user.id,
+        currentIngredientKey,
+        fKey,
+        () => fetchBatch(ing, activeFilters, 0, []),
+      )
         .then(({ added, hasMore: more, nextOffset }) => {
           if (!mountedRef.current || queryRef.current.gen !== gen) return
           queryRef.current = { ingredients: ing, filters: activeFilters, nextOffset, hasMore: more, gen }
@@ -337,7 +341,8 @@ export default function RecipesPage({ user }) {
     }
   }, [fridgeLoading, pantryLoading, currentIngredientKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-load the next batch when the user scrolls near the bottom.
+  // Preload the next 24 recipes well before the user reaches the bottom so
+  // scrolling feels continuous with no stall.
   useEffect(() => {
     if (!hasMore || loadingMore || loadMoreError || showLoading || selected) return undefined
     const node = sentinelRef.current
@@ -346,7 +351,7 @@ export default function RecipesPage({ user }) {
       (entries) => {
         if (entries.some(e => e.isIntersecting)) loadMore()
       },
-      { rootMargin: '400px' },
+      { rootMargin: '1600px 0px' },
     )
     observer.observe(node)
     return () => observer.disconnect()
@@ -486,14 +491,23 @@ export default function RecipesPage({ user }) {
         </div>
       )}
 
-      {/* Loading skeletons */}
+      {/* Branded loading banner + skeletons */}
       {showLoading && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
-          {[...Array(9)].map((_, i) => (
-            <div key={i} style={{ animationDelay: `${i * 60}ms` }}>
-              <RecipeCardSkeleton />
-            </div>
-          ))}
+        <div className="fade-in">
+          <LoadingScreen
+            variant="inline"
+            title="Matching recipes to your fridge…"
+            subtitle={allIngredients.length > 0
+              ? `Checking ${allIngredients.length} ingredient${allIngredients.length !== 1 ? 's' : ''} across our recipes`
+              : 'Loading your ingredients…'}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
+            {[...Array(9)].map((_, i) => (
+              <div key={i} style={{ animationDelay: `${i * 60}ms` }}>
+                <RecipeCardSkeleton />
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -517,14 +531,20 @@ export default function RecipesPage({ user }) {
       {!showLoading && !selected && !tooFewIngredients && recipes.length > 0 && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 fade-in">
-            {recipes.map(recipe => (
+            {recipes.map((recipe, idx) => (
               <RecipeCard
                 key={recipe.id}
                 recipe={recipe}
+                priority={idx < 6}
                 onClick={openRecipe}
                 isSaved={isSaved(recipe.id)}
                 onSave={() => handleSave(recipe)}
               />
+            ))}
+            {loadingMore && [0, 1, 2].map(i => (
+              <div key={`more-skeleton-${i}`}>
+                <RecipeCardSkeleton />
+              </div>
             ))}
           </div>
 
@@ -540,12 +560,18 @@ export default function RecipesPage({ user }) {
               </>
             ) : hasMore ? (
               <>
-                <p className="text-sm tabular-nums" style={{ color: 'var(--ink-muted)' }}>
-                  Showing {recipes.length} recipe{recipes.length !== 1 ? 's' : ''}
-                </p>
-                <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
-                  {loadingMore ? 'Loading more…' : 'Show more recipes'}
-                </Button>
+                {loadingMore ? (
+                  <LoadingMoreIndicator label="Preparing the next 24 recipes…" />
+                ) : (
+                  <>
+                    <p className="text-sm tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                      Showing {recipes.length} recipe{recipes.length !== 1 ? 's' : ''}
+                    </p>
+                    <Button variant="secondary" onClick={loadMore}>
+                      Show more recipes
+                    </Button>
+                  </>
+                )}
               </>
             ) : recipes.length > RECIPE_PAGE_SIZE ? (
               <>
