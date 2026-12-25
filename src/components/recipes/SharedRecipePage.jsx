@@ -359,6 +359,21 @@ export default function SharedRecipePage({ user }) {
     )
   }
 
+  if (activeRecipe._hidden || activeRecipe._qualityScore === 0) {
+    return (
+      <div className="max-w-xl mx-auto px-5 py-24 text-center fade-in">
+        <IconTile art="Lemon" />
+        <h1 className="text-3xl mb-2">Temporarily unavailable</h1>
+        <p className="text-[15px] mb-6" style={{ color: 'var(--ink-muted)' }}>
+          We’re verifying this recipe’s ingredient quantities before putting it back in Forage. If you saved it earlier, it remains in your Saved list.
+        </p>
+        <Button onClick={() => navigate(user ? '/recipes' : '/')}>
+          <ChevronLeft size={15} /> {user ? 'Back to recipes' : 'Go to Forage'}
+        </Button>
+      </div>
+    )
+  }
+
   return user
     ? <SignedInSharedRecipe recipe={activeRecipe} user={user} />
     : <PublicSharedRecipe recipe={activeRecipe} />

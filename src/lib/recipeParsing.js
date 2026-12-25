@@ -218,6 +218,11 @@ export function parseIngredientLine(line) {
       rest = rest.slice(sizeBeforeUnit[0].length).trim()
     }
 
+    const parenBeforeUnit = rest.match(LEADING_PARENS_RE)
+    if (parenBeforeUnit) {
+      rest = rest.slice(parenBeforeUnit[0].length).trim()
+    }
+
     const unitMatch = rest.match(LEADING_UNIT_RE)
     if (unitMatch) {
       unit = canonicalUnit(unitMatch[1])

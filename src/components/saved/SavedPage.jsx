@@ -199,6 +199,18 @@ export default function SavedPage({ user }) {
                       isSaved={true}
                       onSave={() => toggle(recipe)}
                     />
+                    {(recipe._hidden || recipe._qualityScore === 0) && (
+                      <p
+                        className="text-xs px-3 py-1.5 rounded-lg border"
+                        style={{
+                          background: 'var(--bg-sunk)',
+                          borderColor: 'var(--line)',
+                          color: 'var(--ink-muted)',
+                        }}
+                      >
+                        Hidden from search while quantities are being verified.
+                      </p>
+                    )}
                     {/* Cook It — available directly from the card */}
                     <button
                       onClick={() => handleCardCook(recipe)}

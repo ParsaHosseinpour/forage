@@ -180,6 +180,16 @@ export const getRecipeFromDb = async (id) => {
       .eq('id', id)
       .single()
     if (error || !data) return null
+    if ((data.quality_score ?? 1) <= 0) {
+      return {
+        id: data.id,
+        _dbId: data.id,
+        title: cleanRecipeTitle(data.title),
+        image: null,
+        _qualityScore: 0,
+        _hidden: true,
+      }
+    }
     return dbRowToRecipe({ ...data, used_count: 0, miss_count: 0 }, [])
   } catch { return null }
 }

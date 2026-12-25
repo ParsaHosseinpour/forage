@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import { authenticateRequest, isAllowedOrigin } from './_lib/auth.js'
 import { createToolHandlers, TOOL_METADATA } from './_lib/tools.js'
 import { createMcpHandler } from './mcp.js'
-import { getMondayIso } from './_lib/recipeHelpers.js'
+import { getMondayIso, parseIngredientLine } from './_lib/recipeHelpers.js'
 import oauthMetadataHandler from './oauth-protected-resource.js'
 
 const USER = { id: 'user-123', email: 'cook@forages.cv' }
@@ -60,6 +60,7 @@ function createMockSupabase(seed = {}) {
           if (kind === 'eq') return String(row[col]) === String(val)
           if (kind === 'gte') return String(row[col]) >= String(val)
           if (kind === 'lte') return String(row[col]) <= String(val)
+          if (kind === 'in') return val.map(String).includes(String(row[col]))
           return true
         }),
       )
@@ -101,6 +102,7 @@ function createMockSupabase(seed = {}) {
       eq(col, val) { state.filters.push(['eq', col, val]); return builder },
       gte(col, val) { state.filters.push(['gte', col, val]); return builder },
       lte(col, val) { state.filters.push(['lte', col, val]); return builder },
+      in(col, vals) { state.filters.push(['in', col, vals]); return builder },
       insert(rows) { state.op = 'insert'; state.payload = Array.isArray(rows) ? rows : [rows]; return builder },
       update(patch) { state.op = 'update'; state.payload = patch; return builder },
       delete() { state.op = 'delete'; return builder },
@@ -889,4 +891,91 @@ describe('Dec 25 bug-report regressions', () => {
     const garlic = list.items.find((i) => /garlic/i.test(i.name))
     expect(garlic.display).toBe('2 + 50 g')
   })
+
+  it('parses container units after parenthetical pack sizes cleanly', () => {
+    expect(parseIngredientLine('1 (6 oz) can tomato paste')).toEqual({
+      amount: 1,
+      unit: 'can',
+      name: 'tomato paste',
+    })
+    expect(parseIngredientLine('2 (8 oz) cans crescent dinner rolls')).toEqual({
+      amount: 2,
+      unit: 'can',
+      name: 'crescent dinner rolls',
+    })
+    expect(parseIngredientLine('3 (8 oz) packages cream cheese')).toEqual({
+      amount: 3,
+      unit: 'package',
+      name: 'cream cheese',
+    })
+  })
+
+  it('blocks hidden (quality_score=0) recipes in get_recipe and mark_cooked, and warns in get_shopping_list', async () => {
+    const supabase = createMockSupabase({
+      recipes: [{
+        id: 1088,
+        title: 'Dinner Rolls',
+        quality_score: 0,
+        ingredient_lines: ['18 tsp salt', '8 cup milk'],
+      }],
+      saved: [{
+        user_id: USER.id,
+        recipe_id: 1088,
+        recipe_json: {
+          id: 1088,
+          title: 'Dinner Rolls',
+          extendedIngredients: [{ name: 'salt', original: '18 tsp salt', amount: 18, unit: 'tsp' }],
+        },
+      }],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+
+    const getRes = await tools.get_recipe({ recipe_id: 1088 })
+    expect(getRes.isError).toBe(true)
+    expect(getRes.content[0].text).toMatch(/temporarily hidden/i)
+    expect(getRes.content[0].text).not.toMatch(/18 tsp salt/i)
+
+    const cookRes = await tools.mark_cooked({ recipe_id: 1088, dry_run: true })
+    expect(cookRes.isError).toBe(true)
+    expect(cookRes.content[0].text).toMatch(/temporarily hidden/i)
+
+    const list = JSON.parse((await tools.get_shopping_list({ weeks: 2 })).content[0].text)
+    expect(list.warnings).toHaveLength(1)
+    expect(list.warnings[0]).toMatch(/Dinner Rolls.*temporarily hidden/i)
+    expect(list.by_recipe[0].hidden_warning).toMatch(/temporarily hidden/i)
+  })
+
+  it('merges "1 (6 oz) can tomato paste" and "1 tbsp tomato paste" under a single tomato paste entry', async () => {
+    const supabase = createMockSupabase({
+      saved: [
+        {
+          user_id: USER.id,
+          recipe_id: 1077,
+          recipe_json: {
+            id: 1077,
+            title: 'Crafty Crescent Lasagna',
+            extendedIngredients: [{ name: 'tomato paste', original: '1 (6 oz) can tomato paste', amount: 1, unit: 'can' }],
+          },
+        },
+        {
+          user_id: USER.id,
+          recipe_id: 1039,
+          recipe_json: {
+            id: 1039,
+            title: 'English Pub Beef & Kidney Stew in Yorkshire Pudding',
+            extendedIngredients: [{ name: 'tomato paste', original: '1 tbsp tomato paste', amount: 1, unit: 'tbsp' }],
+          },
+        },
+      ],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+    const list = JSON.parse((await tools.get_shopping_list({ weeks: 2 })).content[0].text)
+
+    const tpItems = list.items.filter((i) => /tomato paste/i.test(i.name))
+    expect(tpItems).toHaveLength(1)
+    expect(tpItems[0].name).toBe('tomato paste')
+    expect(tpItems[0].display).toBe('1 can + 1 tbsp')
+  })
 })
+
+

@@ -198,6 +198,20 @@ export default function RecipeDetail({
           </div>
         )}
 
+        {(recipe._hidden || recipe._qualityScore === 0 || detail?._hidden || detail?._qualityScore === 0) && (
+          <div
+            className="text-sm px-4 py-2.5 rounded-xl border mb-4"
+            role="status"
+            style={{
+              background: 'var(--bg-sunk)',
+              borderColor: 'var(--line)',
+              color: 'var(--ink)',
+            }}
+          >
+            This recipe is temporarily hidden from search while its ingredient quantities are being verified. Double-check amounts before cooking.
+          </div>
+        )}
+
         {/* Meta row */}
         <div className="flex flex-wrap items-center gap-4 text-sm mb-4" style={{ color: 'var(--ink-muted)' }}>
           {(recipe.readyInMinutes || detail?.readyInMinutes) && (

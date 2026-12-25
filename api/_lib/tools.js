@@ -265,6 +265,11 @@ export function createToolHandlers({ supabase, user }) {
         if (!row) {
           return errorResult(`Recipe ${id} was not found.`)
         }
+        if ((row.quality_score ?? 1) <= 0) {
+          return errorResult(
+            `Recipe ${id} is temporarily hidden while its ingredient quantities are being verified.`,
+          )
+        }
 
         const searchNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples]
         const recipe = dbRowToRecipe(row, searchNames, {
@@ -316,6 +321,11 @@ export function createToolHandlers({ supabase, user }) {
         }
         if (!row) {
           return errorResult(`Recipe ${id} was not found.`)
+        }
+        if ((row.quality_score ?? 1) <= 0) {
+          return errorResult(
+            `Recipe ${id} is temporarily hidden while its ingredient quantities are being verified.`,
+          )
         }
 
         const searchNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples]
@@ -505,6 +515,24 @@ export function createToolHandlers({ supabase, user }) {
         if (planRes.error) return errorResult(`Could not load meal plan: ${planRes.error.message}`)
         if (checksRes.error) return errorResult(`Could not load shopping checks: ${checksRes.error.message}`)
 
+        const allIds = [...new Set(
+          [...(savedRes.data ?? []), ...(planRes.data ?? [])]
+            .map((r) => Number(r.recipe_json?.id ?? r.recipe_id))
+            .filter((n) => Number.isFinite(n) && n > 0),
+        )]
+        const hiddenIds = new Set()
+        if (allIds.length > 0) {
+          const statusRes = await supabase
+            .from('recipes')
+            .select('id, quality_score')
+            .in('id', allIds)
+          if (!statusRes.error && Array.isArray(statusRes.data)) {
+            for (const row of statusRes.data) {
+              if ((row.quality_score ?? 1) <= 0) hiddenIds.add(Number(row.id))
+            }
+          }
+        }
+
         const ownedNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples].filter(Boolean)
         const checkedSet = new Set(
           (checksRes.data ?? [])
@@ -516,11 +544,25 @@ export function createToolHandlers({ supabase, user }) {
 
         const needMap = new Map()
         const byRecipe = []
+        const warnings = []
+        const warnedHiddenIds = new Set()
 
         const addGroup = (rows, isPlanned) => {
           for (const row of rows ?? []) {
             const recipe = row.recipe_json ?? row
+            const recId = Number(recipe.id ?? row.recipe_id)
             const baseTitle = cleanRecipeTitle(recipe.title) || 'Unknown recipe'
+            const isHidden =
+              recipe._hidden === true ||
+              recipe._qualityScore === 0 ||
+              (Number.isFinite(recId) && hiddenIds.has(recId))
+            const hiddenWarning = isHidden
+              ? 'Temporarily hidden from search while its ingredient quantities are being verified.'
+              : null
+            if (isHidden && !warnedHiddenIds.has(recId || baseTitle)) {
+              warnedHiddenIds.add(recId || baseTitle)
+              warnings.push(`${baseTitle}: ${hiddenWarning}`)
+            }
             const label =
               isPlanned && row.week_start
                 ? `${baseTitle} (planned ${row.slot_type || 'meal'}, week of ${row.week_start})`
@@ -564,8 +606,13 @@ export function createToolHandlers({ supabase, user }) {
               }
             }
 
-            if (missingForRecipe.length > 0) {
-              byRecipe.push({ recipe_id: recipe.id ?? row.recipe_id, label, items: missingForRecipe })
+            if (missingForRecipe.length > 0 || isHidden) {
+              byRecipe.push({
+                recipe_id: recipe.id ?? row.recipe_id,
+                label,
+                items: missingForRecipe,
+                ...(hiddenWarning ? { hidden_warning: hiddenWarning } : {}),
+              })
             }
           }
         }
@@ -580,6 +627,7 @@ export function createToolHandlers({ supabase, user }) {
           to_week: toWeek,
           total_missing: missing.length,
           checked_count: missing.filter((i) => i.checked).length,
+          ...(warnings.length > 0 ? { warnings } : {}),
           items: missing,
           by_recipe: byRecipe,
         })

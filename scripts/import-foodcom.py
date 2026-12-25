@@ -174,32 +174,68 @@ def parse_duration_minutes(value):
 # See supabase_step17_migration.sql for the full rationale and the
 # coconut-milk / peanut-butter false-positive fix this mirrors.
 
-_MEAT_KW = {'chicken', 'beef', 'pork', 'lamb', 'turkey', 'duck', 'bacon', 'sausage',
-            'ham', 'veal', 'venison', 'goat', 'rabbit', 'quail', 'chorizo', 'pancetta', 'gelatin'}
-_FISH_KW = {'fish', 'salmon', 'tuna', 'cod', 'shrimp', 'prawn', 'crab', 'lobster',
-            'clam', 'mussel', 'scallop', 'anchovy', 'tilapia', 'trout', 'halibut', 'squid', 'octopus'}
-_DAIRY_KW = {'milk', 'cheese', 'butter', 'cream', 'yogurt', 'yoghurt', 'ghee'}
-_EGG_KW = {'egg'}
-_GLUTEN_KW = {'flour', 'wheat', 'bread', 'pasta', 'spaghetti', 'noodle', 'barley', 'rye',
-              'couscous', 'breadcrumbs', 'tortilla', 'bun', 'bagel', 'cracker', 'beer', 'malt'}
-_CARB_KW = {'rice', 'pasta', 'bread', 'potato', 'sugar', 'flour', 'noodle', 'tortilla', 'corn', 'oats', 'honey'}
-_LEGUME_KW = {'bean', 'lentil', 'chickpea', 'pea', 'peanut', 'soy', 'tofu', 'tempeh'}
-_NON_DAIRY_SUBS = {'coconut milk', 'coconut cream', 'almond milk', 'soy milk', 'oat milk',
-                    'rice milk', 'cashew milk', 'peanut butter', 'almond butter',
-                    'cashew butter', 'cocoa butter', 'shea butter'}
+_MEAT_KW = (
+    'chicken', 'beef', 'steak', 'veal', 'pork', 'lamb', 'turkey', 'duck', 'bacon',
+    'sausage', 'ham', 'venison', 'goat', 'rabbit', 'quail', 'chorizo', 'pancetta',
+    'gelatin', 'hamburger', 'prosciutto', 'salami', 'pepperoni',
+    'beef broth', 'beef stock', 'chicken broth', 'chicken stock',
+)
+_FISH_KW = (
+    'fish', 'salmon', 'tuna', 'cod', 'shrimp', 'prawn', 'crab', 'lobster',
+    'clam', 'mussel', 'scallop', 'anchovy', 'tilapia', 'trout', 'halibut',
+    'squid', 'octopus', 'nam pla', 'fish sauce', 'worcestershire',
+)
+_DAIRY_KW = (
+    'milk', 'cheese', 'butter', 'cream', 'creme fraiche', 'yogurt', 'yoghurt',
+    'ghee', 'cool whip', 'ricotta', 'mozzarella', 'parmesan', 'feta', 'cheddar',
+    'monterey jack', 'ranch dressing',
+)
+_EGG_KW = ('egg',)
+_GLUTEN_KW = (
+    'flour', 'wheat', 'bread', 'breadcrumbs', 'panko', 'pasta', 'spaghetti',
+    'rigatoni', 'macaroni', 'noodle', 'bulgur', 'barley', 'rye', 'couscous',
+    'tortilla', 'bun', 'bagel', 'cracker', 'graham', 'cookie', 'oreo', 'biscuit',
+    'crescent', 'dinner roll', 'bread roll', 'pastry', 'phyllo', 'filo',
+    'strudel', 'bruschetta', 'baguette', 'seitan', 'farro', 'spelt', 'kamut',
+    'semolina', 'orzo', 'gnocchi', 'dumpling', 'wonton', 'ravioli', 'tortellini',
+    'ramen', 'udon', 'soba', 'beer', 'ale', 'malt', 'soy sauce', 'worcestershire',
+    'wild rice blend',
+)
+_GLUTEN_SAFE = (
+    'cornflour', 'corn flour', 'rice flour', 'almond flour', 'coconut flour',
+    'rice noodle', 'rice vermicelli', 'rice paper', 'gluten free soy sauce',
+    'gluten-free', 'tamari',
+)
+_CARB_KW = (
+    'rice', 'pasta', 'bread', 'baguette', 'potato', 'sugar', 'flour', 'noodle',
+    'tortilla', 'corn', 'oats', 'honey', 'pastry', 'phyllo', 'filo', 'crescent',
+    'cookie', 'graham', 'cracker', 'bulgur', 'breadcrumbs', 'panko', 'syrup',
+    'barbecue sauce', 'spaghetti sauce',
+)
+_LEGUME_KW = ('bean', 'lentil', 'chickpea', 'pea', 'peanut', 'soy', 'tofu', 'tempeh')
+_NON_DAIRY_SUBS = (
+    'coconut milk', 'coconut cream', 'almond milk', 'soy milk', 'oat milk',
+    'rice milk', 'cashew milk', 'peanut butter', 'almond butter',
+    'cashew butter', 'cocoa butter', 'shea butter', 'creamed corn', 'cream of ',
+)
+_ANIMAL_NON_VEGAN_KW = ('honey',)
+
+
+def _has_word(ingredients_lower, keywords, exclusions=()):
+    for ing in ingredients_lower:
+        if exclusions and any(ex in ing for ex in exclusions):
+            continue
+        if any(re.search(rf'\b{re.escape(kw)}', ing) for kw in keywords):
+            return True
+    return False
 
 
 def _has_any(ingredients_lower, keywords):
-    return any(any(kw in ing for kw in keywords) for ing in ingredients_lower)
+    return _has_word(ingredients_lower, keywords)
 
 
 def _has_dairy_real(ingredients_lower):
-    for ing in ingredients_lower:
-        if any(sub in ing for sub in _NON_DAIRY_SUBS):
-            continue
-        if any(kw in ing for kw in _DAIRY_KW):
-            return True
-    return False
+    return _has_word(ingredients_lower, _DAIRY_KW, _NON_DAIRY_SUBS)
 
 
 def derive_diet_tags(ingredients):
@@ -207,15 +243,17 @@ def derive_diet_tags(ingredients):
     has_meat = _has_any(lower, _MEAT_KW)
     has_fish = _has_any(lower, _FISH_KW)
     has_dairy = _has_dairy_real(lower)
-    has_egg = _has_any(lower, _EGG_KW)
-    has_gluten = _has_any(lower, _GLUTEN_KW)
+    # Use strict word boundary so "eggplant" does not trigger "egg"
+    has_egg = any(re.search(r'\beggs?\b', ing) for ing in lower)
+    has_honey = _has_any(lower, _ANIMAL_NON_VEGAN_KW)
+    has_gluten = _has_word(lower, _GLUTEN_KW, _GLUTEN_SAFE)
     has_carb = _has_any(lower, _CARB_KW)
     has_legume = _has_any(lower, _LEGUME_KW)
 
     tags = []
     if not has_meat and not has_fish:
         tags.append('vegetarian')
-        if not has_dairy and not has_egg:
+        if not has_dairy and not has_egg and not has_honey:
             tags.append('vegan')
     if not has_gluten:
         tags.append('gluten free')
@@ -262,7 +300,10 @@ def derive_diet_tags(ingredients):
 # Reference table of common ingredients where a bare fractional quantity
 # is almost always meaningless and a standard unit can be reasonably
 # inferred. Deliberately conservative — only ingredients where guessing
-# is low-risk.
+# is low-risk. Matched longest-key-first on word boundaries, and skipped
+# when the ingredient matches an exclusion phrase (e.g. "bell pepper" is
+# not ground "pepper", "flour tortilla" is not "flour", "cream cheese" is
+# not "cream", "ice cream" is not "cream").
 _GUESSED_UNIT = {
     'flour': 'cup', 'sugar': 'cup', 'brown sugar': 'cup', 'powdered sugar': 'cup',
     'salt': 'tsp', 'black pepper': 'tsp', 'pepper': 'tsp', 'baking powder': 'tsp',
@@ -277,9 +318,6 @@ _GUESSED_UNIT = {
     'broth': 'cup', 'chicken broth': 'cup', 'beef broth': 'cup', 'stock': 'cup',
     'rice': 'cup', 'wine': 'cup',
     # Grated/shredded cheeses — measured by volume, never counted like eggs.
-    # Whole-number quantities were incorrectly falling through to the
-    # "bare count is fine" path (e.g. "6 cheddar cheese", which reads as
-    # nonsense — cheese isn't sold or measured in units of 6).
     'cheddar cheese': 'cup', 'cheddar': 'cup', 'mozzarella': 'cup',
     'parmesan': 'cup', 'shredded cheese': 'cup', 'grated cheese': 'cup',
     'cream cheese': 'oz', 'cottage cheese': 'cup', 'feta': 'cup',
@@ -287,6 +325,46 @@ _GUESSED_UNIT = {
     'ketchup': 'cup', 'mustard': 'tbsp', 'honey': 'tbsp', 'syrup': 'cup',
     'cocoa powder': 'cup', 'cornstarch': 'tbsp', 'cornmeal': 'cup',
     'breadcrumbs': 'cup', 'panko': 'cup', 'oats': 'cup',
+}
+
+# Longest key first so specific compound names ("cream cheese", "heavy cream",
+# "olive oil") always win over shorter substrings ("cream", "oil").
+_GUESSED_UNIT_SORTED = sorted(_GUESSED_UNIT.items(), key=lambda kv: len(kv[0]), reverse=True)
+
+# Exclusions where a generic _GUESSED_UNIT noun refers to a completely different
+# ingredient form (whole produce, baked goods, canned/sweetened liquids, frozen treats).
+_GUESSED_UNIT_EXCLUSIONS = {
+    'pepper': ('bell pepper', 'chili pepper', 'chile pepper', 'jalapeno', 'habanero',
+               'poblano', 'serrano', 'cayenne pepper', 'red pepper flake', 'sweet pepper',
+               'hot pepper', 'green pepper', 'yellow pepper', 'orange pepper', 'peppercorn',
+               'banana pepper', 'wax pepper', 'pepper jack', 'pepper cheese', 'pepperoni'),
+    'flour': ('tortilla', 'flour tortilla'),
+    'cream': ('cream cheese', 'ice cream', 'cream of ', 'cream-style', 'creamed corn',
+              'cream soda', 'cream filling', 'whipped cream cheese', 'sour cream'),
+    'milk': ('condensed milk', 'evaporated milk', 'milk chocolate', 'coconut milk'),
+    'butter': ('peanut butter', 'almond butter', 'cashew butter', 'cocoa butter',
+               'apple butter', 'butter bean', 'butternut', 'butterscotch', 'buttermilk',
+               'butter lettuce'),
+    'oil': ('packed in oil', 'in oil'),
+    'sugar': ('sugar snap', 'sugar pea'),
+    'rice': ('rice wine', 'rice vinegar', 'rice noodle', 'rice paper', 'rice cake',
+             'rice vermicelli', 'rice krispies', 'rice cereal', 'wild rice blend',
+             'rice flour'),
+    'wine': ('wine vinegar', 'red wine vinegar', 'white wine vinegar', 'rice wine'),
+    'water': ('water chestnut', 'watermelon', 'watercress'),
+    'salt': ('saltine', 'salted butter', 'salted peanut', 'unsalted'),
+    'basil': ('basil leaf', 'basil leaves'),
+    'parsley': ('parsley flake',),
+}
+
+# Max plausible numeric quantity before a guessed US unit is rejected as likely
+# metric (g/ml), package oz, or an upstream array shift (e.g. "500 clear broth",
+# "225 flour", "175 butter", "450 milk", "18 salt").
+_MAX_GUESSED_QTY = {
+    'cup': 12.0,
+    'tbsp': 12.0,
+    'tsp': 8.0,
+    'oz': 32.0,
 }
 
 # Words that are ALWAYS units/measures on their own — if an ingredient
@@ -298,6 +376,18 @@ _ALREADY_HAS_UNIT = (
     'pinch', 'dash', 'clove', 'slice', 'can', 'jar', 'package', 'stalk',
     'sprig', 'head', 'bunch',
 )
+
+
+def _match_guessed_unit(name_lower):
+    """Return a conservative guessed unit using longest-key-first word boundaries."""
+    for key, unit in _GUESSED_UNIT_SORTED:
+        if not re.search(rf'\b{re.escape(key)}\b', name_lower):
+            continue
+        exclusions = _GUESSED_UNIT_EXCLUSIONS.get(key, ())
+        if any(ex in name_lower for ex in exclusions):
+            continue
+        return unit
+    return None
 
 
 def _is_whole_number(qty):
@@ -405,18 +495,20 @@ def _guess_display_line(qty, name_clean, countable_base_lower):
     """
     Build the human-readable ingredient line, choosing the least
     misleading representation given that Food.com has no units column:
-      - known guessable ingredient -> "1/4 cup sugar" (inferred unit)
-      - whole-number quantity -> "1 onion", "12 mushrooms" (bare number
-        is correct and unambiguous regardless of singular/plural)
-      - fractional quantity, no confident unit guess -> drop the number,
-        show just the name: "sugar" reads as intentional; "1/4 sugar"
-        does not
+      - known guessable ingredient within plausible range -> "1/4 cup sugar"
+      - implausibly large quantity (>= max threshold for guessed unit,
+        or >= 20 for unverified non-countable ingredients) -> drop the
+        suspect bare number rather than invent "500 cup clear broth" or
+        "125 bicarbonate of soda"
+      - whole-number quantity -> "1 onion", "12 mushrooms"
+      - fractional quantity, no confident unit guess -> drop the number
       - no qty at all -> just the name
     """
     if not qty:
         return name_clean
 
     name_lower = name_clean.lower()
+    numeric_value = _quantity_to_float(qty)
 
     # Narrow grammar guard: Food.com sometimes pairs a plural qualifier
     # with quantity "1" (e.g. "1" + "tomatoes, whole" -> "whole
@@ -429,10 +521,19 @@ def _guess_display_line(qty, name_clean, countable_base_lower):
     if qty.strip() == '1' and is_plural_noun:
         return name_clean
 
-    for key, unit in _GUESSED_UNIT.items():
-        if key in name_lower:
-            unit_display = _pluralize_unit(unit, qty)
-            return f"{qty} {unit_display} {name_clean}"
+    guessed_unit = _match_guessed_unit(name_lower)
+    if guessed_unit:
+        max_ok = _MAX_GUESSED_QTY.get(guessed_unit, 12.0)
+        if numeric_value is not None and numeric_value > max_ok:
+            # Almost certainly metric g/ml, package oz, or an upstream shift.
+            return name_clean
+        unit_display = _pluralize_unit(guessed_unit, qty)
+        return f"{qty} {unit_display} {name_clean}"
+
+    # Refuse to emit bare metric-scale numbers (>= 20) as fake counts when
+    # the source dataset omitted units (e.g. "125 tomato paste", "400 carrots").
+    if numeric_value is not None and numeric_value >= 20 and not _looks_countable(countable_base_lower):
+        return name_clean
 
     if _is_whole_number(qty) or _looks_countable(countable_base_lower):
         return f"{qty} {name_clean}"
@@ -441,13 +542,37 @@ def _guess_display_line(qty, name_clean, countable_base_lower):
 
 
 def build_ingredient_lines(quantities, parts):
+    """
+    Pair RecipeIngredientQuantities with RecipeIngredientParts.
+
+    Returns (lines, names_lower, has_alignment_issue).
+    The upstream AkashPS11/recipes_data_food.com dataset occasionally drops
+    items from one array without dropping them from the other (confirmed on
+    Food.com #605/#168/#238/#314/#481/#613). When lengths disagree or any
+    quantity is suspiciously large (>= 20 without an explicit unit word),
+    we refuse to attach misaligned quantities and flag has_alignment_issue
+    so the row is dropped to quality_score=0 (hidden until verified).
+    """
     lines = []
     names_lower = []
-    n = max(len(quantities), len(parts))
+    has_alignment_issue = False
+
+    if quantities and parts and len(quantities) != len(parts):
+        # Upstream array length mismatch guarantees off-by-one quantity shifts.
+        has_alignment_issue = True
+        for raw_name in parts:
+            raw_name = (raw_name or '').strip()
+            if not raw_name or raw_name.lower() in ('na', 'nan', 'none'):
+                continue
+            name_clean, _ = _split_qualifier(raw_name)
+            lines.append(name_clean)
+            names_lower.append(name_clean.lower())
+        return lines, names_lower, has_alignment_issue
+
+    n = len(parts)
     for i in range(n):
         qty = quantities[i] if i < len(quantities) else ''
-        raw_name = parts[i] if i < len(parts) else ''
-        raw_name = (raw_name or '').strip()
+        raw_name = (parts[i] or '').strip()
         if not raw_name or raw_name.lower() in ('na', 'nan', 'none'):
             continue
 
@@ -457,10 +582,18 @@ def build_ingredient_lines(quantities, parts):
         qty = (qty or '').strip()
         qty = '' if qty.lower() in ('na', 'nan', 'none') else qty
 
+        numeric_value = _quantity_to_float(qty)
+        if numeric_value is not None:
+            guessed_unit = _match_guessed_unit(name_lower)
+            if guessed_unit and numeric_value > _MAX_GUESSED_QTY.get(guessed_unit, 12.0):
+                has_alignment_issue = True
+            elif numeric_value >= 20 and not _looks_countable(countable_base.lower()):
+                has_alignment_issue = True
+
         line = _guess_display_line(qty, name_clean, countable_base.lower())
         lines.append(line)
         names_lower.append(name_lower)
-    return lines, names_lower
+    return lines, names_lower, has_alignment_issue
 
 
 def flag_orphaned_ingredients(title, instructions_text, ingredient_names_lower):
@@ -541,7 +674,11 @@ def flag_orphaned_ingredients(title, instructions_text, ingredient_names_lower):
 
 # ─── Quality scoring (mirrors supabase_step15_migration.sql) ────────────────
 
-def compute_quality_score(ingredient_count, instructions_text, has_orphaned_ingredient=False):
+def compute_quality_score(ingredient_count, instructions_text, has_orphaned_ingredient=False, has_alignment_issue=False):
+    if has_alignment_issue:
+        # Upstream quantity/ingredient array length mismatch or implausible
+        # bare number (>= 20 / exceeds guessed-unit cap): hide until verified.
+        return 0
     instr_len = len(instructions_text or '')
     if instr_len < 100 and ingredient_count < 3:
         return 0  # low: no real instructions AND too few ingredients
@@ -569,13 +706,16 @@ REJECTION_COUNTS = {
     'no_title': 0,
     'invalid_id': 0,
     'no_image': 0,
+    'alignment_issue': 0,
 }
 
 
 def transform_row(row):
     quantities = parse_r_vector(row.get('RecipeIngredientQuantities'))
     parts = parse_r_vector(row.get('RecipeIngredientParts'))
-    lines, names_lower = build_ingredient_lines(quantities, parts)
+    lines, names_lower, has_alignment_issue = build_ingredient_lines(quantities, parts)
+    if has_alignment_issue:
+        REJECTION_COUNTS['alignment_issue'] += 1
 
     if len(names_lower) < MIN_INGREDIENTS:
         REJECTION_COUNTS['too_few_ingredients'] += 1
@@ -656,7 +796,7 @@ def transform_row(row):
         return float(v)
 
     has_orphan = flag_orphaned_ingredients(title, instructions_text, names_lower)
-    quality = compute_quality_score(len(names_lower), instructions_text, has_orphan)
+    quality = compute_quality_score(len(names_lower), instructions_text, has_orphan, has_alignment_issue)
 
     return {
         "source_id": source_id,
@@ -803,6 +943,7 @@ def main():
     print(f"    Too few ingredients:    {REJECTION_COUNTS['too_few_ingredients']:,}  (< {MIN_INGREDIENTS} ingredients)")
     print(f"    No title:               {REJECTION_COUNTS['no_title']:,}")
     print(f"    Invalid/missing ID:     {REJECTION_COUNTS['invalid_id']:,}")
+    print(f"    Alignment/unit anomaly: {REJECTION_COUNTS['alignment_issue']:,}  (flagged quality_score=0)")
     if not args.dry_run:
         print(f"\nYour recipes table now has these recipes searchable via search_by_ingredients().")
 

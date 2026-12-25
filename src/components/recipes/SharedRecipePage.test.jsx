@@ -62,4 +62,21 @@ describe('SharedRecipePage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Recipe not found' })).toBeInTheDocument()
   })
+
+  it('shows a temporarily unavailable notice for hidden recipes without exposing ingredients', async () => {
+    getRecipeDetails.mockResolvedValueOnce({
+      detail: { id: 1088, title: 'Dinner Rolls', _qualityScore: 0, _hidden: true },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/r/1088']}>
+        <Routes>
+          <Route path="/r/:id" element={<SharedRecipePage user={null} />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Temporarily unavailable' })).toBeInTheDocument()
+    expect(screen.queryByText(/18 tsp salt/i)).not.toBeInTheDocument()
+  })
 })
