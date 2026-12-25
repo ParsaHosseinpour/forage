@@ -1,27 +1,29 @@
 import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Trash2, UtensilsCrossed, ShoppingCart, ChevronLeft, ChevronRight, ChefHat } from 'lucide-react'
+import { Trash2, ShoppingCart, ChevronLeft, ChevronRight, ChefHat, Plus } from 'lucide-react'
 import { useMealPlan, DAY_NAMES, SLOT_TYPES, parseLocalDate, shiftWeek, dayMonth } from '../../hooks/useMealPlan'
 import { getMealPlan, addMealPlanSlots } from '../../lib/supabase'
 import { useFridge } from '../../hooks/useFridge'
 import { usePantry } from '../../hooks/usePantry'
+import { useSavedRecipes } from '../../hooks/useSavedRecipes'
 import { useCookHistory } from '../../hooks/useCookHistory'
 import { useToast } from '../ui/toastContext'
 import { buildDeductionPlan } from '../../lib/cookUtils'
 import Button from '../ui/Button'
-import { IconTile, SlotIcon } from '../ui/glyphs'
+import { SlotIcon } from '../ui/glyphs'
 import { useDeferredDelete } from '../../hooks/useDeferredDelete'
 import PageHeader from '../layout/PageHeader'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import OfflineNotice from '../ui/OfflineNotice'
+import PlanMealModal from './PlanMealModal'
 
-// ── Design tokens ─────────────────────────────────────────────────────────────
+// ── Design tokens (strict Forage palette — zero purple shadows) ──────────────
 
 const SLOT_CONFIG = {
-  breakfast: { label: 'Breakfast', bg: 'var(--saffron-tint)', ring: 'var(--saffron)',    text: 'var(--saffron-ink)' },
-  lunch:     { label: 'Lunch',     bg: 'var(--fresh-tint)',   ring: 'var(--fresh-soft)', text: 'var(--fresh)'       },
-  dinner:    { label: 'Dinner',    bg: '#FBE3DE',             ring: '#F2A79C',           text: '#A8281A'            },
-  snack:     { label: 'Snack',     bg: 'var(--carrot-tint)',  ring: 'var(--carrot-soft)', text: 'var(--carrot)'     },
+  breakfast: { label: 'Breakfast', bg: 'var(--saffron-tint)', ring: 'var(--saffron)',     text: 'var(--saffron-ink)' },
+  lunch:     { label: 'Lunch',     bg: 'var(--fresh-tint)',   ring: 'var(--fresh-soft)',  text: 'var(--fresh)'       },
+  dinner:    { label: 'Dinner',    bg: '#FBE3DE',             ring: '#E8A598',            text: '#A8281A'            },
+  snack:     { label: 'Snack',     bg: 'var(--carrot-tint)',  ring: 'var(--carrot-soft)', text: 'var(--carrot)'      },
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -32,9 +34,12 @@ function getDayDate(weekStart, dayIdx) {
   return d
 }
 
-function formatDayDate(weekStart, dayIdx) {
-  const d = getDayDate(weekStart, dayIdx)
-  return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
+function getDayNumber(weekStart, dayIdx) {
+  return getDayDate(weekStart, dayIdx).getDate()
+}
+
+function formatDayLabel(weekStart, dayIdx) {
+  return getDayDate(weekStart, dayIdx).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
 function getTodayIdx(weekStart) {
@@ -45,115 +50,122 @@ function getTodayIdx(weekStart) {
   return -1
 }
 
-function totalSlots(grid) {
-  return Object.values(grid).reduce((sum, day) =>
-    sum + Object.values(day).reduce((s, items) => s + items.length, 0), 0)
+function countDayMeals(daySlots = {}) {
+  return SLOT_TYPES.reduce((sum, type) => sum + (daySlots[type]?.length ?? 0), 0)
 }
 
-// ── Slot chip — a single scheduled recipe ─────────────────────────────────────
+function totalSlots(grid) {
+  return Object.values(grid).reduce((sum, day) => sum + countDayMeals(day), 0)
+}
 
-function SlotChip({ slot, onRemove, onCookNow, cooking, slotCfg }) {
+// ── Desktop slot chip ─────────────────────────────────────────────────────────
+
+function SlotChip({ slot, onOpenRecipe, onRemove, onCookNow, cooking, slotCfg }) {
   const recipe = slot.recipe_json ?? {}
   const busy   = cooking === slot.id
 
   return (
     <div
-      className="group relative rounded-xl overflow-hidden transition-all duration-200"
+      className="group rounded-[10px] overflow-hidden border"
       style={{
-        background:  'white',
-        boxShadow:   '0 1px 4px rgba(43,29,58,0.07), 0 0 0 1px rgba(43,29,58,0.05)',
+        background: 'var(--surface)',
+        borderColor: 'var(--border)',
       }}
     >
-      {/* Colour accent strip */}
-      <div className="h-0.5 w-full" style={{ background: slotCfg.ring }} />
+      <div className="h-1 w-full" style={{ background: slotCfg.ring }} />
 
-      <div className="flex items-start gap-2 px-2.5 pt-2 pb-2">
-        {recipe.image && (
-          <img src={recipe.image} alt=""
-               className="flex-shrink-0 w-8 h-8 rounded-lg object-cover mt-0.5"
-               style={{ boxShadow: '0 1px 3px rgba(0,0,0,0.12)' }} />
-        )}
-        <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium leading-snug line-clamp-2"
-             style={{ color: 'var(--ink)' }}>
-            {recipe.title ?? 'Recipe'}
-          </p>
-          {recipe.readyInMinutes && (
-            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)', fontSize: '0.65rem' }}>
-              {recipe.readyInMinutes} min
-            </p>
+      <div className="p-2">
+        <button
+          type="button"
+          onClick={() => onOpenRecipe(recipe)}
+          disabled={!recipe.id}
+          className="w-full flex items-start gap-2 text-left disabled:cursor-default"
+        >
+          {recipe.image && (
+            <img
+              src={recipe.image}
+              alt=""
+              className="flex-shrink-0 w-9 h-9 rounded-[7px] object-cover border"
+              style={{ borderColor: 'var(--border)' }}
+            />
           )}
-        </div>
-      </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold leading-snug line-clamp-2" style={{ color: 'var(--ink)' }}>
+              {recipe.title ?? 'Recipe'}
+            </p>
+            {recipe.readyInMinutes && (
+              <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                {recipe.readyInMinutes} min
+              </p>
+            )}
+          </div>
+        </button>
 
-      {/* Hover action bar */}
-      <div
-        className="flex gap-1 px-2 pb-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150"
-        style={{ transform: 'translateY(2px)' }}
-      >
-        <button
-          onClick={() => onCookNow(slot)}
-          disabled={busy}
-          className="flex-1 flex items-center justify-center gap-1 py-1 rounded-lg text-xs font-medium transition-colors"
-          style={{ background: 'var(--brand-tint)', color: 'var(--brand)' }}
-          title="Cook Now — deducts fridge"
-        >
-          {busy
-            ? <span className="spinner" style={{ width: 10, height: 10 }} />
-            : <><UtensilsCrossed size={10} /> Cook</>}
-        </button>
-        <button
-          onClick={() => onRemove(slot.id)}
-          className="p-1 rounded-lg transition-colors"
-          style={{ background: 'var(--danger-tint)', color: 'var(--danger)' }}
-          title="Remove"
-        >
-          <Trash2 size={11} />
-        </button>
+        <div className="flex gap-1 mt-2">
+          <button
+            type="button"
+            onClick={() => onCookNow(slot)}
+            disabled={busy}
+            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-[7px] text-[11px] font-bold transition-colors border"
+            style={{ background: 'var(--brand-tint)', color: 'var(--brand)', borderColor: 'var(--fresh-soft)' }}
+            title="Cook now — deducts fridge"
+          >
+            {busy
+              ? <span className="spinner" style={{ width: 10, height: 10 }} />
+              : <><ChefHat size={11} strokeWidth={2.2} /> Cook</>}
+          </button>
+          <button
+            type="button"
+            onClick={() => onRemove(slot.id)}
+            aria-label={`Remove ${recipe.title ?? 'meal'}`}
+            className="px-1.5 py-1 rounded-[7px] transition-colors"
+            style={{ background: 'var(--danger-tint)', color: 'var(--danger)' }}
+            title="Remove"
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
       </div>
     </div>
   )
 }
 
-// ── Day column — desktop ──────────────────────────────────────────────────────
+// ── Desktop day column ────────────────────────────────────────────────────────
 
-function DayColumn({ dayIdx, weekStart, todayIdx, grid, onCookNow, onRemove, cooking }) {
+function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot, onCookNow, onRemove, cooking }) {
   const isNow     = dayIdx === todayIdx
-  const dateLabel = formatDayDate(weekStart, dayIdx)
+  const dateLabel = formatDayLabel(weekStart, dayIdx)
   const daySlots  = grid[dayIdx] ?? {}
 
   return (
     <div
-      className="rounded-2xl overflow-hidden flex flex-col transition-all duration-200"
+      className="rounded-[14px] overflow-hidden flex flex-col border"
       style={{
-        background:  isNow ? 'white' : 'var(--bg)',
-        boxShadow:   isNow
-          ? '0 0 0 2px var(--brand), 0 4px 16px rgba(91,42,134,0.12)'
-          : '0 1px 3px rgba(43,29,58,0.05)',
+        background: isNow ? 'var(--surface)' : 'var(--bg)',
+        borderColor: isNow ? 'var(--ink)' : 'var(--border)',
+        borderWidth: isNow ? 2 : 1,
       }}
     >
       {/* Day header */}
       <div
-        className="text-center py-2.5 px-2"
+        className="text-center py-2.5 px-2 border-b"
         style={{
-          background: isNow ? 'var(--brand)' : 'transparent',
-          borderBottom: isNow ? 'none' : '1px solid var(--border)',
+          background: isNow ? 'var(--brand)' : 'var(--surface)',
+          borderColor: isNow ? 'var(--ink)' : 'var(--border)',
         }}
       >
-        <p className="text-[11px] font-semibold uppercase tracking-wide"
-           style={{ color: isNow ? 'white' : 'var(--ink-muted)', fontSize: '0.65rem' }}>
+        <p
+          className="text-[11px] font-bold uppercase tracking-wide"
+          style={{ color: isNow ? 'rgba(255,255,255,0.88)' : 'var(--ink-muted)' }}
+        >
           {DAY_NAMES[dayIdx].slice(0, 3)}
         </p>
-        <p className="text-sm font-medium mt-0.5"
-           style={{ color: isNow ? 'rgba(255,255,255,0.85)' : 'var(--ink)', fontSize: '0.75rem' }}>
+        <p
+          className="text-sm font-bold mt-0.5 tabular-nums"
+          style={{ color: isNow ? '#fff' : 'var(--ink)' }}
+        >
           {dateLabel}
         </p>
-        {isNow && (
-          <span className="inline-block mt-1 text-xs px-1.5 py-0.5 rounded-full"
-                style={{ background: 'rgba(255,255,255,0.2)', color: 'white', fontSize: '0.6rem' }}>
-            Today
-          </span>
-        )}
       </div>
 
       {/* Slots */}
@@ -162,21 +174,55 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onCookNow, onRemove, coo
           const cfg   = SLOT_CONFIG[slotType]
           const items = daySlots[slotType] ?? []
           return (
-            <div key={slotType}
-                 className="rounded-[10px] p-1.5 space-y-1.5"
-                 style={items.length
-                   ? { background: cfg.bg }
-                   : { border: '1px dashed var(--border)' }}>
-              <p className="flex items-center justify-center gap-1"
-                 style={{ color: items.length ? cfg.text : 'var(--ink-muted)', fontSize: '0.72rem', fontWeight: 600 }}>
-                <SlotIcon slot={slotType} size={12} /> {cfg.label}
-              </p>
+            <div
+              key={slotType}
+              className="rounded-[10px] p-1.5 space-y-1.5"
+              style={items.length
+                ? { background: cfg.bg }
+                : { border: '1px dashed var(--border)', background: 'transparent' }}
+            >
+              <div className="flex items-center justify-between px-1">
+                <p
+                  className="flex items-center gap-1 text-[11px] font-bold"
+                  style={{ color: items.length ? cfg.text : 'var(--ink-muted)' }}
+                >
+                  <SlotIcon slot={slotType} size={11} /> {cfg.label}
+                </p>
+                {items.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onAddSlot(dayIdx, slotType)}
+                    aria-label={`Add another ${cfg.label} on ${DAY_NAMES[dayIdx]}`}
+                    className="w-5 h-5 rounded-full grid place-items-center hover:bg-white/70"
+                    style={{ color: cfg.text }}
+                  >
+                    <Plus size={12} strokeWidth={2.5} />
+                  </button>
+                )}
+              </div>
+
               {items.map(slot => (
-                <SlotChip key={slot.id} slot={slot} slotCfg={cfg}
-                          onRemove={onRemove} onCookNow={onCookNow} cooking={cooking} />
+                <SlotChip
+                  key={slot.id}
+                  slot={slot}
+                  slotCfg={cfg}
+                  onOpenRecipe={onOpenRecipe}
+                  onRemove={onRemove}
+                  onCookNow={onCookNow}
+                  cooking={cooking}
+                />
               ))}
+
               {items.length === 0 && (
-                <div className="py-1" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => onAddSlot(dayIdx, slotType)}
+                  aria-label={`Add ${cfg.label} on ${DAY_NAMES[dayIdx]}`}
+                  className="w-full py-2 rounded-[8px] flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors hover:bg-[var(--saffron-tint)]"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  <Plus size={12} strokeWidth={2.2} /> Add
+                </button>
               )}
             </div>
           )
@@ -186,9 +232,9 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onCookNow, onRemove, coo
   )
 }
 
-// ── Mobile day view — one day at a time with tab strip ────────────────────────
+// ── Mobile day view — direct planning right inside every slot ────────────────
 
-function MobileDayView({ selectedDay, grid, onCookNow, onRemove, cooking }) {
+function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, onRemove, cooking }) {
   const daySlots = grid[selectedDay] ?? {}
 
   return (
@@ -197,20 +243,31 @@ function MobileDayView({ selectedDay, grid, onCookNow, onRemove, cooking }) {
         const cfg   = SLOT_CONFIG[slotType]
         const items = daySlots[slotType] ?? []
         return (
-          <section key={slotType}
-                   className="rounded-[14px] overflow-hidden"
-                   style={{ background: cfg.bg }}>
+          <section
+            key={slotType}
+            className="rounded-[14px] overflow-hidden border-[1.5px]"
+            style={{ background: 'var(--surface)', borderColor: 'var(--ink)' }}
+          >
             {/* Slot header */}
-            <div className="flex items-center gap-2 px-4 py-3 border-b"
-                 style={{ borderColor: `color-mix(in srgb, ${cfg.ring} 45%, transparent)` }}>
-              <SlotIcon slot={slotType} size={18} style={{ color: cfg.text }} />
-              <p className="text-sm font-medium" style={{ color: cfg.text }}>{cfg.label}</p>
-              {items.length > 0 && (
-                <span className="ml-auto text-xs px-2 py-0.5 rounded-full"
-                      style={{ background: `color-mix(in srgb, ${cfg.ring} 45%, transparent)`, color: cfg.text }}>
-                  {items.length}
-                </span>
-              )}
+            <div
+              className="flex items-center gap-2 px-4 py-2.5 border-b"
+              style={{ background: cfg.bg, borderColor: 'var(--border)' }}
+            >
+              <SlotIcon slot={slotType} size={17} style={{ color: cfg.text }} />
+              <p className="text-sm font-bold" style={{ color: cfg.text }}>{cfg.label}</p>
+              <button
+                type="button"
+                onClick={() => onAddSlot(selectedDay, slotType)}
+                aria-label={`Add ${cfg.label} on ${DAY_NAMES[selectedDay]}`}
+                className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border-[1.5px]"
+                style={{
+                  background: 'var(--surface)',
+                  borderColor: 'var(--ink)',
+                  color: 'var(--ink)',
+                }}
+              >
+                <Plus size={13} strokeWidth={2.5} /> Add
+              </button>
             </div>
 
             <div className="p-3 space-y-2">
@@ -218,37 +275,61 @@ function MobileDayView({ selectedDay, grid, onCookNow, onRemove, cooking }) {
                 const recipe = slot.recipe_json ?? {}
                 const busy   = cooking === slot.id
                 return (
-                  <div key={slot.id}
-                       className="flex items-center gap-3 bg-white rounded-xl px-3 py-2.5"
-                       style={{ boxShadow: '0 1px 3px rgba(43,29,58,0.07)' }}>
-                    {recipe.image && (
-                      <img src={recipe.image} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate" style={{ color: 'var(--ink)' }}>
-                        {recipe.title}
-                      </p>
-                      {recipe.readyInMinutes && (
-                        <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                          {recipe.readyInMinutes} min
-                        </p>
+                  <div
+                    key={slot.id}
+                    className="flex items-center gap-3 rounded-[10px] p-2 border"
+                    style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenRecipe(recipe)}
+                      disabled={!recipe.id}
+                      className="flex items-center gap-3 flex-1 min-w-0 text-left disabled:cursor-default"
+                    >
+                      {recipe.image && (
+                        <img
+                          src={recipe.image}
+                          alt=""
+                          className="w-12 h-12 rounded-[8px] object-cover flex-shrink-0 border"
+                          style={{ borderColor: 'var(--ink)' }}
+                        />
                       )}
-                    </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold leading-snug line-clamp-2" style={{ color: 'var(--ink)' }}>
+                          {recipe.title}
+                        </p>
+                        {recipe.readyInMinutes && (
+                          <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                            {recipe.readyInMinutes} min
+                          </p>
+                        )}
+                      </div>
+                    </button>
+
                     <div className="flex items-center gap-1.5 flex-shrink-0">
                       <button
+                        type="button"
                         onClick={() => onCookNow(slot)}
                         disabled={busy}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium"
-                        style={{ background: 'var(--brand-tint)', color: 'var(--brand)' }}
+                        className="inline-flex items-center gap-1 px-2.5 py-2 rounded-[8px] text-xs font-bold border"
+                        style={{
+                          background: 'var(--brand-tint)',
+                          borderColor: 'var(--fresh-soft)',
+                          color: 'var(--brand)',
+                        }}
                       >
-                        {busy ? <span className="spinner" style={{ width: 10, height: 10 }} /> : <ChefHat size={14} strokeWidth={2} />}
+                        {busy
+                          ? <span className="spinner" style={{ width: 12, height: 12 }} />
+                          : <><ChefHat size={13} strokeWidth={2.2} /> Cook</>}
                       </button>
                       <button
+                        type="button"
                         onClick={() => onRemove(slot.id)}
-                        className="p-1.5 rounded-lg"
+                        aria-label={`Remove ${recipe.title ?? 'meal'}`}
+                        className="p-2 rounded-[8px]"
                         style={{ background: 'var(--danger-tint)', color: 'var(--danger)' }}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   </div>
@@ -256,9 +337,14 @@ function MobileDayView({ selectedDay, grid, onCookNow, onRemove, cooking }) {
               })}
 
               {items.length === 0 && (
-                <p className="text-sm text-center py-3" style={{ color: cfg.ring }}>
-                  Nothing planned — add a recipe
-                </p>
+                <button
+                  type="button"
+                  onClick={() => onAddSlot(selectedDay, slotType)}
+                  className="w-full py-3.5 px-4 rounded-[10px] border border-dashed flex items-center justify-center gap-1.5 text-sm font-semibold transition-colors hover:bg-[var(--saffron-tint)]"
+                  style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
+                >
+                  <Plus size={15} strokeWidth={2.2} /> Plan {cfg.label.toLowerCase()}
+                </button>
               )}
             </div>
           </section>
@@ -271,14 +357,15 @@ function MobileDayView({ selectedDay, grid, onCookNow, onRemove, cooking }) {
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function SchedulePage({ user }) {
-  const online = useOnlineStatus()
-  const navigate   = useNavigate()
-  const toast      = useToast()
+  const online   = useOnlineStatus()
+  const navigate = useNavigate()
+  const toast    = useToast()
   const [weekOffset, setWeekOffset] = useState(0)
-  const { slots: allSlots, grid: rawGrid, weekStart, removeSlot, loading } = useMealPlan(user.id, weekOffset)
+  const { slots: allSlots, grid: rawGrid, weekStart, addSlot, removeSlot, loading } = useMealPlan(user.id, weekOffset)
   const { pending, request: requestRemove } = useDeferredDelete(removeSlot)
+  const { saved } = useSavedRecipes(user.id)
 
-  // Hide meals that are waiting out their Undo window.
+  // Hide meals waiting out their Undo window.
   const grid = useMemo(() => {
     const g = {}
     for (const d of Object.keys(rawGrid)) {
@@ -288,7 +375,6 @@ export default function SchedulePage({ user }) {
     return g
   }, [rawGrid, pending])
 
-  // Copy this week's meals into the week after it, skipping any already there.
   const [copying, setCopying] = useState(false)
   const copyForward = async () => {
     setCopying(true)
@@ -298,7 +384,14 @@ export default function SchedulePage({ user }) {
       const has = new Set((existing ?? []).map(x => `${x.slot_day}|${x.slot_type}|${x.recipe_id}`))
       const rows = allSlots
         .filter(x => !pending.has(x.id) && !has.has(`${x.slot_day}|${x.slot_type}|${x.recipe_id}`))
-        .map(x => ({ user_id: user.id, week_start: target, slot_day: x.slot_day, slot_type: x.slot_type, recipe_json: x.recipe_json, recipe_id: x.recipe_id }))
+        .map(x => ({
+          user_id: user.id,
+          week_start: target,
+          slot_day: x.slot_day,
+          slot_type: x.slot_type,
+          recipe_json: x.recipe_json,
+          recipe_id: x.recipe_id,
+        }))
       if (rows.length === 0) {
         toast({ type: 'info', message: 'Next week already has these meals.', duration: 3500 })
       } else {
@@ -322,28 +415,46 @@ export default function SchedulePage({ user }) {
     const slot = allSlots.find(x => x.id === id)
     requestRemove(id, slot?.recipe_json?.title ?? 'Meal')
   }
-  const { items: fridgeItems, remove: fridgeRemove, update: fridgeUpdate } = useFridge(user.id)
-  const { staples }   = usePantry(user.id)
-  const { logCook }   = useCookHistory(user.id)
 
-  const [cooking, setCooking]         = useState(null)
-  const [mobileDay, setMobileDay]     = useState(() => {
-    // Default to today, or Monday if today is not in this week
+  const { items: fridgeItems, remove: fridgeRemove, update: fridgeUpdate } = useFridge(user.id)
+  const { staples } = usePantry(user.id)
+  const { logCook } = useCookHistory(user.id)
+  const allIngredients = useMemo(
+    () => [...new Set([...fridgeItems.map(i => i.name), ...staples])],
+    [fridgeItems, staples],
+  )
+
+  const [cooking, setCooking]     = useState(null)
+  const [picker, setPicker]       = useState(null) // { dayIdx, slotType }
+  const [mobileDay, setMobileDay] = useState(() => {
     const today = new Date().getDay()
-    const idx   = today === 0 ? 6 : today - 1   // 0=Mon…6=Sun
-    return idx
+    return today === 0 ? 6 : today - 1 // 0=Mon…6=Sun
   })
 
-  const todayIdx    = useMemo(() => getTodayIdx(weekStart), [weekStart])
-  const slotCount   = useMemo(() => totalSlots(grid), [grid])
+  const todayIdx  = useMemo(() => getTodayIdx(weekStart), [weekStart])
+  const slotCount = useMemo(() => totalSlots(grid), [grid])
+  const mobileDayCount = countDayMeals(grid[mobileDay])
 
   const weekLabel = useMemo(() => {
     const monday = parseLocalDate(weekStart)
     const sunday = new Date(monday)
     sunday.setDate(sunday.getDate() + 6)
     const opts = { month: 'short', day: 'numeric' }
-    return `${monday.toLocaleDateString('en-GB', opts)} – ${sunday.toLocaleDateString('en-GB', opts)}`
+    return `${monday.toLocaleDateString(undefined, opts)} – ${sunday.toLocaleDateString(undefined, opts)}`
   }, [weekStart])
+
+  const handleOpenRecipe = (recipe) => {
+    if (recipe?.id) navigate(`/r/${recipe.id}`)
+  }
+
+  const handlePickMeal = async (dayIdx, slotType, recipe) => {
+    await addSlot(dayIdx, slotType, recipe)
+    toast({
+      type: 'success',
+      message: `${recipe.title} added to ${DAY_NAMES[dayIdx]} ${SLOT_CONFIG[slotType].label.toLowerCase()}.`,
+      duration: 3500,
+    })
+  }
 
   const handleCookNow = async (slot) => {
     const recipe = slot.recipe_json ?? {}
@@ -369,53 +480,65 @@ export default function SchedulePage({ user }) {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 pt-8 pb-8">
+    <div className="max-w-6xl mx-auto px-4 pt-5 pb-8 sm:py-8">
 
       <PageHeader
         width="max-w-6xl"
         title="Meal planner"
         art="Eggs"
-        subtitle={`${weekLabel}${slotCount > 0 ? `, ${slotCount} meal${slotCount !== 1 ? 's' : ''} planned` : ''}`}
+        subtitle={`${weekLabel} · ${slotCount > 0 ? `${slotCount} meal${slotCount !== 1 ? 's' : ''} planned` : 'tap any slot to plan'}`}
         actions={<>
           <div className="flex items-center gap-1" role="group" aria-label="Choose week">
             <Button variant="secondary" size="sm" onClick={() => setWeekOffset(o => o - 1)} aria-label="Previous week">
               <ChevronLeft size={14} />
             </Button>
             <Button variant="secondary" size="sm" disabled={weekOffset === 0} onClick={() => setWeekOffset(0)}>
-              This week
+              {weekOffset === 0 ? 'This week' : dayMonth(weekStart)}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => setWeekOffset(o => o + 1)} aria-label="Next week">
               <ChevronRight size={14} />
             </Button>
           </div>
           <Button variant="secondary" size="sm" loading={copying} disabled={slotCount === 0} onClick={copyForward}>
-            Copy to next week
+            Copy week
           </Button>
           <Button variant="secondary" size="sm" onClick={() => navigate('/saved')}>
-            <ShoppingCart size={13} /> Shopping list
+            <ShoppingCart size={13} /> Shopping
           </Button>
         </>}
       />
 
-      <p className="text-[15px] mb-6 max-w-2xl" style={{ color: 'var(--ink-muted)' }}>
-        Add meals from any recipe with <strong>Add to schedule</strong>. <strong>Cook</strong> logs the meal
-        and updates your fridge. Planned meals feed your shopping list, this week and up to four weeks ahead.
-      </p>
-
-      {/* ── Loading ── */}
-      {loading && (
-        <div className="hidden sm:grid grid-cols-7 gap-3">
-          {[...Array(7)].map((_, i) => (
-            <div key={i} className="h-72 rounded-2xl animate-pulse"
-                 style={{ background: 'var(--bg-sunk)', animationDelay: `${i * 40}ms` }} />
-          ))}
+      {!online && !loading && slotCount === 0 && (
+        <div className="mb-5">
+          <OfflineNotice what="meal plan" />
         </div>
+      )}
+
+      {/* ── Loading skeletons (both desktop and mobile) ── */}
+      {loading && (
+        <>
+          <div className="hidden sm:grid grid-cols-7 gap-2.5">
+            {[...Array(7)].map((_, i) => (
+              <div key={i} className="h-80 rounded-[14px] skeleton-shimmer" />
+            ))}
+          </div>
+          <div className="sm:hidden space-y-3">
+            <div className="grid grid-cols-7 gap-1 mb-4">
+              {[...Array(7)].map((_, i) => (
+                <div key={i} className="h-14 rounded-[12px] skeleton-shimmer" />
+              ))}
+            </div>
+            {[0, 1, 2, 3].map(i => (
+              <div key={i} className="h-24 rounded-[14px] skeleton-shimmer" />
+            ))}
+          </div>
+        </>
       )}
 
       {!loading && (
         <>
-          {/* ── Desktop 7-column grid ── */}
-          <div className="hidden sm:grid grid-cols-7 gap-3">
+          {/* ── Desktop 7-column planner board ── */}
+          <div className="hidden sm:grid grid-cols-7 gap-2.5">
             {[...Array(7)].map((_, dayIdx) => (
               <DayColumn
                 key={dayIdx}
@@ -423,6 +546,8 @@ export default function SchedulePage({ user }) {
                 weekStart={weekStart}
                 todayIdx={todayIdx}
                 grid={grid}
+                onOpenRecipe={handleOpenRecipe}
+                onAddSlot={(d, s) => setPicker({ dayIdx: d, slotType: s })}
                 onCookNow={handleCookNow}
                 onRemove={removeWithUndo}
                 cooking={cooking}
@@ -430,91 +555,92 @@ export default function SchedulePage({ user }) {
             ))}
           </div>
 
-          {/* ── Mobile: day-picker tab strip + single day view ── */}
+          {/* ── Mobile: compact 7-day strip (all days visible) + interactive slots ── */}
           <div className="sm:hidden">
-            {/* Horizontal scrolling day tabs */}
-            <div className="flex gap-1.5 overflow-x-auto pb-3 mb-4 no-scrollbar">
+            <div className="grid grid-cols-7 gap-1 mb-5" role="tablist" aria-label="Days of the week">
               {[...Array(7)].map((_, dayIdx) => {
                 const isNow      = dayIdx === todayIdx
                 const isSelected = dayIdx === mobileDay
-                const daySlots   = grid[dayIdx] ?? {}
-                const hasItems   = SLOT_TYPES.some(t => (daySlots[t] ?? []).length > 0)
+                const count      = countDayMeals(grid[dayIdx])
+                const dayNum     = getDayNumber(weekStart, dayIdx)
 
                 return (
                   <button
                     key={dayIdx}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-label={`${DAY_NAMES[dayIdx]} ${dayNum}${count > 0 ? `, ${count} meal${count !== 1 ? 's' : ''} planned` : ''}`}
                     onClick={() => setMobileDay(dayIdx)}
-                    className="flex-shrink-0 flex flex-col items-center px-3 py-2.5 rounded-2xl transition-all duration-150"
+                    className="flex flex-col items-center justify-center py-2 px-0.5 rounded-[12px] border-[1.5px] transition-colors"
                     style={{
-                      minWidth: 60,
-                      background:  isSelected ? 'var(--brand)'
-                                 : isNow      ? 'var(--brand-tint)'
-                                 :              'white',
-                      boxShadow:   isSelected ? '0 2px 8px rgba(91,42,134,0.25)'
-                                 :              '0 1px 3px rgba(43,29,58,0.07)',
-                      border: `1px solid ${isSelected ? 'var(--brand)' : isNow ? 'var(--brand-soft)' : 'var(--border)'}`,
+                      background: isSelected ? 'var(--brand)'
+                                : isNow      ? 'var(--brand-tint)'
+                                :              'var(--surface)',
+                      borderColor: isSelected || isNow ? 'var(--ink)' : 'var(--border)',
                     }}
                   >
-                    <span className="text-[11px] font-semibold uppercase tracking-wide"
-                          style={{
-                            color: isSelected ? 'white'
-                                 : isNow      ? 'var(--brand)'
-                                 :              'var(--ink-muted)',
-                            fontSize: '0.6rem',
-                          }}>
+                    <span
+                      className="text-[10px] font-bold uppercase leading-none"
+                      style={{
+                        color: isSelected ? 'rgba(255,255,255,0.88)'
+                             : isNow      ? 'var(--brand)'
+                             :              'var(--ink-muted)',
+                      }}
+                    >
                       {DAY_NAMES[dayIdx].slice(0, 3)}
                     </span>
-                    <span className="text-sm font-bold mt-0.5"
-                          style={{
-                            color: isSelected ? 'white'
-                                 : isNow      ? 'var(--brand)'
-                                 :              'var(--ink)',
-                          }}>
-                      {formatDayDate(weekStart, dayIdx).split(' ')[1]}
+                    <span
+                      className="text-[15px] font-bold leading-tight mt-1 tabular-nums"
+                      style={{
+                        color: isSelected ? '#fff'
+                             : isNow      ? 'var(--brand)'
+                             :              'var(--ink)',
+                      }}
+                    >
+                      {dayNum}
                     </span>
-                    {hasItems && (
-                      <span className="mt-1.5 w-1.5 h-1.5 rounded-full"
-                            style={{ background: isSelected ? 'rgba(255,255,255,0.7)' : 'var(--brand)' }} />
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className="mt-1 w-1.5 h-1.5 rounded-full"
+                      style={{
+                        background: count > 0
+                          ? (isSelected ? '#FFD23F' : 'var(--brand)')
+                          : 'transparent',
+                      }}
+                    />
                   </button>
                 )
               })}
             </div>
 
-            {/* Selected day content */}
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                {DAY_NAMES[mobileDay]}
+            {/* Selected day title */}
+            <div className="mb-3 flex items-baseline justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[26px] leading-none" style={{ fontFamily: 'var(--font-display)' }}>
+                  {DAY_NAMES[mobileDay]}
+                </h2>
                 {mobileDay === todayIdx && (
-                  <span className="ml-2 text-xs font-normal px-2 py-0.5 rounded-full"
-                        style={{ background: 'var(--brand)', color: 'white' }}>
+                  <span
+                    className="text-[11px] font-bold px-2 py-0.5 rounded-full border-[1.5px]"
+                    style={{ background: 'var(--saffron)', borderColor: 'var(--ink)', color: 'var(--ink)' }}
+                  >
                     Today
                   </span>
                 )}
-              </h2>
-              <div className="flex gap-1">
-                <button
-                  onClick={() => setMobileDay(d => Math.max(0, d - 1))}
-                  disabled={mobileDay === 0}
-                  className="p-1.5 rounded-lg transition-colors"
-                  style={{ color: mobileDay === 0 ? 'var(--border)' : 'var(--ink-muted)', background: 'white' }}
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <button
-                  onClick={() => setMobileDay(d => Math.min(6, d + 1))}
-                  disabled={mobileDay === 6}
-                  className="p-1.5 rounded-lg transition-colors"
-                  style={{ color: mobileDay === 6 ? 'var(--border)' : 'var(--ink-muted)', background: 'white' }}
-                >
-                  <ChevronRight size={16} />
-                </button>
               </div>
+              <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                {mobileDayCount > 0
+                  ? `${mobileDayCount} meal${mobileDayCount !== 1 ? 's' : ''}`
+                  : 'Open'}
+              </span>
             </div>
 
             <MobileDayView
               selectedDay={mobileDay}
               grid={grid}
+              onOpenRecipe={handleOpenRecipe}
+              onAddSlot={(d, s) => setPicker({ dayIdx: d, slotType: s })}
               onCookNow={handleCookNow}
               onRemove={removeWithUndo}
               cooking={cooking}
@@ -523,17 +649,18 @@ export default function SchedulePage({ user }) {
         </>
       )}
 
-      {/* ── Empty state ── */}
-      {!loading && slotCount === 0 && !online && <OfflineNotice what="meal plan" />}
-      {!loading && slotCount === 0 && online && (
-        <div className="text-center py-16 fade-in">
-          <IconTile art="Eggs" />
-          <h2 className="text-2xl mb-2">Nothing planned yet</h2>
-          <p className="text-[15px] mb-6" style={{ color: 'var(--ink-muted)' }}>
-            Open a recipe and tap <strong>Add to schedule</strong> to plan your week.
-          </p>
-          <Button onClick={() => navigate('/recipes')}>Browse recipes</Button>
-        </div>
+      {picker && (
+        <PlanMealModal
+          userId={user.id}
+          dayIdx={picker.dayIdx}
+          dateLabel={formatDayLabel(weekStart, picker.dayIdx)}
+          slotType={picker.slotType}
+          slotLabel={SLOT_CONFIG[picker.slotType].label}
+          fridgeIngredients={allIngredients}
+          savedRecipes={saved}
+          onSelect={handlePickMeal}
+          onClose={() => setPicker(null)}
+        />
       )}
     </div>
   )
