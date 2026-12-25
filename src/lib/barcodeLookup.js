@@ -65,15 +65,64 @@ export function mapCategoryFromTags(categoriesTags, name) {
 
   const has = (re) => tags.some((t) => re.test(t))
 
-  if (has(/^en:(frozen|ice-creams|sorbets|gelatos)/)) return 'frozen'
-  if (has(/^en:(dairies|dairy|milks|cheeses|yogurts|yoghurts|eggs|butters|creams|fermented-milk-products)$/)) return 'dairy'
-  if (has(/^en:(meats|poultry|seafood|fishes|fish|tofu|egg-substitutes|meat-alternatives|cured-meats|sausages|charcuteries)$/)) return 'protein'
-  if (has(/^en:(pastas|breads|cereals|rices|noodles|flours|oats|breakfast-cereals|crackers|biscuits-and-cakes|baked-goods)$/)) return 'grains'
-  if (has(/^en:(fruits|vegetables|fresh-fruits|fresh-vegetables|produce|herbs|salads)$/)) return 'produce'
-  if (has(/^en:(condiments|sauces|spices|oils|vinegars|legumes|canned-foods|spreads|sweet-spreads|sugars|honeys|baking-aids|nut-butters|jams|stocks|broths|cocoa-and-its-products)$/)) return 'pantry'
-  if (has(/^en:(beverages|waters|juices|sodas|soft-drinks|coffees|teas|plant-based-beverages|snacks|chips|chocolates|confectioneries)$/)) return 'other'
+  if (has(/^en:(?:frozen|ice-creams|sorbets|gelatos)/)) return 'frozen'
+  if (has(/^en:(?:.*-(?:milks|cheeses|yogurts|yoghurts|butters)|dairies|dairy|milks|cheeses|yogurts|yoghurts|eggs|butters|creams|fermented-milk-products)$/)) return 'dairy'
+  if (has(/^en:(?:.*-(?:meats|sausages|fishes|seafood)|meats|poultry|seafood|fishes|fish|tofu|egg-substitutes|meat-alternatives|cured-meats|sausages|charcuteries)$/)) return 'protein'
+  if (has(/^en:(?:.*-(?:breads|pastas|cereals|flours|noodles|rices)|pastas|breads|cereals|rices|noodles|flours|oats|breakfast-cereals|crackers|biscuits-and-cakes|baked-goods)$/)) return 'grains'
+  if (has(/^en:(?:condiments|sauces|.*-sauces|spices|oils|.*-oils|vinegars|legumes|canned-foods|spreads|.*-spreads|sweet-spreads|sugars|honeys|baking-aids|nut-butters|jams|stocks|broths|cocoa-and-its-products)$/)) return 'pantry'
+  if (has(/^en:(?:.*-(?:juices|nectars|drinks|sodas|waters|beverages|coffees|teas)|beverages|waters|juices|nectars|sodas|soft-drinks|coffees|teas|plant-based-beverages|snacks|chips|chocolates|confectioneries)$/)) return 'other'
+  if (has(/^en:(?:fruits|vegetables|fresh-fruits|fresh-vegetables|produce|herbs|salads)$/)) return 'produce'
 
   return detected
+}
+
+/**
+ * Pick the clearest grocery product name when Open Food Facts stores only a
+ * short flavor word in `product_name` (for example `"Orange"` on a carton of
+ * orange juice whose `generic_name` or `categories_tags` specifies juice).
+ */
+export function resolveProductName(product) {
+  const primary = String(product?.product_name ?? '').trim()
+  const english = String(product?.product_name_en ?? '').trim()
+  const generic = String(product?.generic_name ?? '').trim()
+  const tags = Array.isArray(product?.categories_tags)
+    ? product.categories_tags.map((t) => String(t || '').toLowerCase())
+    : []
+
+  let candidate = primary || english || generic
+  if (!candidate) return ''
+
+  const wordCount = candidate.split(/\s+/).filter(Boolean).length
+
+  // If primary is a single terse word (e.g. "Orange"), prefer a richer English
+  // or generic name that contains it (e.g. "Orange juice", "100% orange juice").
+  if (wordCount === 1) {
+    const lc = candidate.toLowerCase()
+    const richer = [english, generic].find((alt) => {
+      if (!alt) return false
+      const altWords = alt.split(/\s+/).filter(Boolean).length
+      return altWords > 1 && altWords <= 6 && alt.toLowerCase().includes(lc)
+    })
+    if (richer) {
+      candidate = richer
+    } else if (tags.some((t) => /^en:(?:.*-juices|juices|fruit-juices)$/.test(t)) && !/\bjuice\b/i.test(candidate)) {
+      candidate = `${candidate} juice`
+    } else if (tags.some((t) => /^en:(?:.*-nectars|nectars)$/.test(t)) && !/\bnectar\b/i.test(candidate)) {
+      candidate = `${candidate} nectar`
+    } else if (tags.some((t) => /^en:(?:.*-yogurts|.*-yoghurts|yogurts|yoghurts)$/.test(t)) && !/\byogh?urt\b/i.test(candidate)) {
+      candidate = `${candidate} yogurt`
+    } else if (tags.some((t) => /^en:(?:.*-milks|milks|plant-based-beverages)$/.test(t)) && !/\bmilk\b/i.test(candidate)) {
+      candidate = `${candidate} milk`
+    } else if (tags.some((t) => /^en:(?:.*-sauces|sauces)$/.test(t)) && !/\bsauce\b/i.test(candidate)) {
+      candidate = `${candidate} sauce`
+    } else if (tags.some((t) => /^en:(?:.*-soups|soups)$/.test(t)) && !/\bsoup\b/i.test(candidate)) {
+      candidate = `${candidate} soup`
+    } else if (tags.some((t) => /^en:(?:.*-jams|jams)$/.test(t)) && !/\bjam\b/i.test(candidate)) {
+      candidate = `${candidate} jam`
+    }
+  }
+
+  return candidate.trim()
 }
 
 /**
@@ -81,7 +130,7 @@ export function mapCategoryFromTags(categoriesTags, name) {
  * fridge draft using the existing ingredient parser & normalizer.
  */
 export function normalizeBarcodeProduct(product) {
-  const rawName = String(product?.product_name ?? '').trim()
+  const rawName = resolveProductName(product)
   const rawQuantity = String(product?.quantity ?? '').trim()
   const cleanQty = normalizeQuantityString(rawQuantity)
   const combined = cleanQty ? `${cleanQty} ${rawName}` : rawName
@@ -100,7 +149,7 @@ export function normalizeBarcodeProduct(product) {
     expires_on: '',
     brand: typeof product?.brands === 'string' ? product.brands.trim() : '',
     code: String(product?.code ?? '').trim(),
-    rawName,
+    rawName: String(product?.product_name ?? rawName).trim(),
     rawQuantity,
   }
 }

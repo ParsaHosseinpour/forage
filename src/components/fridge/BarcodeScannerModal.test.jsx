@@ -182,4 +182,77 @@ describe('BarcodeScannerModal', () => {
 
     rafSpy.mockRestore()
   })
+
+  it('shows live status and lets users tap Scan now for immediate feedback', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get: () => 2,
+    })
+
+    const detect = vi.fn().mockResolvedValue([])
+    const loadDetector = vi.fn().mockResolvedValue({ detect })
+    const user = userEvent.setup()
+
+    render(
+      <BarcodeScannerModal
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onManualAdd={vi.fn()}
+        loadDetector={loadDetector}
+        lookup={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText(/^scanning live$/i)).toBeInTheDocument()
+    const scanNowBtn = screen.getByRole('button', { name: /scan now/i })
+    expect(scanNowBtn).toBeEnabled()
+
+    await user.click(scanNowBtn)
+    expect(await screen.findByText(/no barcode spotted yet/i)).toBeInTheDocument()
+    expect(detect).toHaveBeenCalled()
+  })
+
+  it('surfaces decode errors instead of failing silently', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get: () => 2,
+    })
+
+    const loadDetector = vi.fn().mockResolvedValue({
+      detect: vi.fn().mockRejectedValue(new Error('wasm crash')),
+    })
+    const user = userEvent.setup()
+
+    render(
+      <BarcodeScannerModal
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onManualAdd={vi.fn()}
+        loadDetector={loadDetector}
+        lookup={vi.fn()}
+      />,
+    )
+
+    const scanNowBtn = await screen.findByRole('button', { name: /scan now/i })
+    await user.click(scanNowBtn)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not decode/i)
+  })
 })

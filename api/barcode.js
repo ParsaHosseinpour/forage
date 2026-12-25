@@ -3,7 +3,7 @@ import { createRateLimiter } from './_lib/rateLimit.js'
 
 const OPEN_FOOD_FACTS_ORIGIN = 'https://world.openfoodfacts.org'
 const USER_AGENT = 'Forage/1.0 (forages.cv)'
-const FIELDS = 'product_name,quantity,brands,categories_tags,code'
+const FIELDS = 'product_name,product_name_en,generic_name,quantity,brands,categories_tags,code'
 const BARCODE_RE = /^\d{8,14}$/
 const UPSTREAM_TIMEOUT_MS = 6_000
 
@@ -97,8 +97,11 @@ export function createBarcodeHandler({
       const data = await upstream.json()
       const product = data?.product
       const productName = typeof product?.product_name === 'string' ? product.product_name.trim() : ''
+      const productNameEn = typeof product?.product_name_en === 'string' ? product.product_name_en.trim() : ''
+      const genericName = typeof product?.generic_name === 'string' ? product.generic_name.trim() : ''
+      const effectiveName = productName || productNameEn || genericName
 
-      if (data?.status === 'failure' || !productName) {
+      if (data?.status === 'failure' || !effectiveName) {
         res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400')
         return res.status(404).json({
           found: false,
@@ -113,7 +116,9 @@ export function createBarcodeHandler({
         found: true,
         product: {
           code: String(product.code || digits).trim(),
-          product_name: productName,
+          product_name: effectiveName,
+          ...(productNameEn ? { product_name_en: productNameEn } : {}),
+          ...(genericName ? { generic_name: genericName } : {}),
           quantity: typeof product.quantity === 'string' ? product.quantity.trim() : '',
           brands: typeof product.brands === 'string' ? product.brands.trim() : '',
           categories_tags: Array.isArray(product.categories_tags)

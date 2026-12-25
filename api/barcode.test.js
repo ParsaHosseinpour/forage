@@ -76,7 +76,7 @@ describe('api/barcode', () => {
     await handler(mockReq({ query: { code: '3017620422003' } }), res)
 
     expect(fetchImpl).toHaveBeenCalledWith(
-      'https://world.openfoodfacts.org/api/v3/product/3017620422003?fields=product_name,quantity,brands,categories_tags,code',
+      'https://world.openfoodfacts.org/api/v3/product/3017620422003?fields=product_name,product_name_en,generic_name,quantity,brands,categories_tags,code',
       expect.objectContaining({
         method: 'GET',
         headers: expect.objectContaining({
@@ -96,6 +96,38 @@ describe('api/barcode', () => {
         brands: 'Ferrero',
         categories_tags: ['en:spreads', 'en:sweet-spreads'],
       },
+    })
+  })
+
+  it('passes through product_name_en and generic_name when available', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'success',
+        product: {
+          code: '0058800123456',
+          product_name: 'Orange',
+          product_name_en: 'Orange juice',
+          generic_name: '100% orange juice',
+          quantity: '1 L',
+          brands: 'Oasis',
+          categories_tags: ['en:orange-juices'],
+        },
+      }),
+    })
+    const handler = createBarcodeHandler({ fetchImpl })
+    const res = mockRes()
+    await handler(mockReq({ query: { code: '0058800123456' } }), res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.product).toEqual({
+      code: '0058800123456',
+      product_name: 'Orange',
+      product_name_en: 'Orange juice',
+      generic_name: '100% orange juice',
+      quantity: '1 L',
+      brands: 'Oasis',
+      categories_tags: ['en:orange-juices'],
     })
   })
 

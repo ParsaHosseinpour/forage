@@ -91,11 +91,43 @@ describe('barcodeLookup', () => {
       unit: 'kg',
       category: 'grains',
     })
+
+    expect(
+      normalizeBarcodeProduct({
+        code: '0058800123456',
+        product_name: 'Orange',
+        quantity: '1 L',
+        brands: 'Oasis',
+        categories_tags: ['en:orange-juices', 'en:fruit-juices'],
+      }),
+    ).toMatchObject({
+      name: 'Orange juice',
+      quantity: '1',
+      unit: 'L',
+      category: 'other',
+      rawName: 'Orange',
+    })
+
+    expect(
+      normalizeBarcodeProduct({
+        code: '0058800123457',
+        product_name: 'Orange',
+        generic_name: 'Orange juice',
+        quantity: '1.75 L',
+        categories_tags: ['en:fruit-juices'],
+      }),
+    ).toMatchObject({
+      name: 'Orange juice',
+      quantity: '1.75',
+      unit: 'L',
+      category: 'other',
+    })
   })
 
   it('uses categories_tags when product name alone falls back to produce', () => {
     expect(mapCategoryFromTags(['en:frozen-foods'], 'Mystery Bites')).toBe('frozen')
     expect(mapCategoryFromTags(['en:sweet-spreads'], 'Hazelnut Twist')).toBe('pantry')
+    expect(mapCategoryFromTags(['en:orange-juices'], 'Orange')).toBe('other')
     expect(mapCategoryFromTags(['en:fresh-fruits'], 'Honeycrisp Apples')).toBe('produce')
   })
 
