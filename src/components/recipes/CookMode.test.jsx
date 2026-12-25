@@ -113,4 +113,76 @@ describe('CookMode', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('hides Read aloud controls when Web Speech API is unavailable', () => {
+    render(
+      <CookMode
+        title="Test Stew"
+        steps={steps}
+        ingredients={ingredients}
+        onClose={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Read step aloud' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Auto-read' })).not.toBeInTheDocument()
+  })
+
+  it('reads the current step aloud, stops on request, and auto-reads on step changes', () => {
+    const spokenTexts = []
+    const synth = {
+      speak: vi.fn((u) => spokenTexts.push(u.text)),
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      getVoices: vi.fn(() => [{ name: 'Samantha', lang: 'en-US', localService: true }]),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+    class MockUtterance {
+      constructor(text) {
+        this.text = text
+      }
+    }
+
+    const originalSynth = window.speechSynthesis
+    const originalUtterance = window.SpeechSynthesisUtterance
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: synth })
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: MockUtterance })
+
+    try {
+      const onClose = vi.fn()
+      render(
+        <CookMode
+          title="Test Stew"
+          steps={steps}
+          ingredients={ingredients}
+          onClose={onClose}
+        />
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'Read step aloud' }))
+      expect(spokenTexts).toEqual(['Step 1. Saute onions for 5 minutes until soft.'])
+      expect(screen.getByRole('button', { name: 'Stop reading step aloud' })).toHaveAttribute('aria-pressed', 'true')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stop reading step aloud' }))
+      expect(screen.getByRole('button', { name: 'Read step aloud' })).toHaveAttribute('aria-pressed', 'false')
+
+      // Enabling Auto-read speaks immediately and advances to reading Step 2 on Next step.
+      fireEvent.click(screen.getByRole('button', { name: 'Auto-read' }))
+      expect(spokenTexts).toEqual([
+        'Step 1. Saute onions for 5 minutes until soft.',
+        'Step 1. Saute onions for 5 minutes until soft.',
+      ])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
+      expect(spokenTexts[2]).toBe('Step 2. Simmer the stew gently for 20 seconds to warm through.')
+
+      const cancelBeforeDone = synth.cancel.mock.calls.length
+      fireEvent.click(screen.getByRole('button', { name: 'Done cooking' }))
+      expect(synth.cancel.mock.calls.length).toBeGreaterThan(cancelBeforeDone)
+      expect(onClose).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: originalSynth })
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: originalUtterance })
+    }
+  })
 })

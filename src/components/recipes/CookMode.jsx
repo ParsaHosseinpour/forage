@@ -15,8 +15,11 @@ import {
   UtensilsCrossed,
   ChefHat,
   BellRing,
+  Volume2,
+  Square,
 } from 'lucide-react'
 import { useDialog } from '../../hooks/useDialog'
+import { useReadAloud, formatStepSpeechText } from '../../hooks/useReadAloud'
 import { extractTimers, formatCountdown } from '../../lib/cookTimers'
 import Button from '../ui/Button'
 
@@ -53,6 +56,7 @@ function playTimerChime() {
  * Full-screen hands-free Cook Mode overlay.
  * - Keeps the phone screen awake via Screen Wake Lock (graceful fallback)
  * - Shows one large, counter-readable instruction step at a time
+ * - Reads steps aloud via Web Speech API with an optional auto-read toggle
  * - Auto-detects countdown timers in step text and keeps them running across steps
  * - Provides a slide-over ingredient checklist without losing your place
  */
@@ -70,6 +74,14 @@ export default function CookMode({
   const [wakeActive, setWakeActive] = useState(false)
   const [timers, setTimers] = useState([]) // [{ key, label, stepNumber, total, remaining, running, done }]
   const wakeLockRef = useRef(null)
+  const {
+    supported: speechSupported,
+    speaking,
+    autoRead,
+    setAutoRead,
+    speak: speakText,
+    stop: stopSpeech,
+  } = useReadAloud()
 
   const totalSteps = steps.length
   const currentStep = steps[stepIdx] ?? { number: stepIdx + 1, step: '', equipment: [] }
@@ -113,16 +125,40 @@ export default function CookMode({
     }
   }, [])
 
+  const speakStepAt = useCallback(
+    (idx) => {
+      const target = steps[idx]
+      if (!target?.step) return
+      const text = formatStepSpeechText(target.number ?? idx + 1, target.step)
+      if (text) speakText(text)
+    },
+    [steps, speakText],
+  )
+
+  const goToStep = useCallback(
+    (nextIdx) => {
+      const clamped = Math.max(0, Math.min(totalSteps - 1, nextIdx))
+      if (clamped === stepIdx) return
+      setStepIdx(clamped)
+      if (autoRead) {
+        speakStepAt(clamped)
+      } else if (speaking) {
+        stopSpeech()
+      }
+    },
+    [totalSteps, stepIdx, autoRead, speaking, speakStepAt, stopSpeech],
+  )
+
   // Keyboard navigation (ArrowLeft / ArrowRight) between steps.
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
-      if (e.key === 'ArrowRight' && stepIdx < totalSteps - 1) setStepIdx(i => i + 1)
-      if (e.key === 'ArrowLeft' && stepIdx > 0) setStepIdx(i => i - 1)
+      if (e.key === 'ArrowRight' && stepIdx < totalSteps - 1) goToStep(stepIdx + 1)
+      if (e.key === 'ArrowLeft' && stepIdx > 0) goToStep(stepIdx - 1)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [stepIdx, totalSteps])
+  }, [stepIdx, totalSteps, goToStep])
 
   // Tick all active timers once per second.
   const hasRunningTimers = timers.some(t => t.running && !t.done)
@@ -193,12 +229,31 @@ export default function CookMode({
     })
   }
 
+  const handleToggleRead = () => {
+    if (speaking) {
+      stopSpeech()
+    } else {
+      speakStepAt(stepIdx)
+    }
+  }
+
+  const handleToggleAutoRead = () => {
+    const next = !autoRead
+    setAutoRead(next)
+    // Start speaking inside this tap gesture so iOS Safari unlocks playback.
+    if (next && !speaking) {
+      speakStepAt(stepIdx)
+    }
+  }
+
   const handlePrimaryNext = () => {
     if (!isLast) {
-      setStepIdx(i => Math.min(totalSteps - 1, i + 1))
+      goToStep(stepIdx + 1)
     } else if (onFinishCook) {
+      stopSpeech()
       onFinishCook()
     } else {
+      stopSpeech()
       onClose()
     }
   }
@@ -275,7 +330,7 @@ export default function CookMode({
             key={s.number ?? i}
             type="button"
             tabIndex={-1}
-            onClick={() => setStepIdx(i)}
+            onClick={() => goToStep(i)}
             className="h-2.5 flex-1 rounded-full transition-colors border"
             style={{
               background: i <= stepIdx ? 'var(--fresh)' : 'var(--bg-sunk)',
@@ -441,35 +496,79 @@ export default function CookMode({
               {currentStep.step}
             </p>
 
-            {/* Auto-detected timers for this step */}
-            {stepTimers.length > 0 && (
-              <div className="flex flex-wrap gap-2.5 mt-7 pt-5 border-t" style={{ borderColor: 'var(--border)' }}>
-                {stepTimers.map(candidate => {
-                  const key = `${currentStep.number}-${candidate.id}`
-                  const active = timers.find(t => t.key === key)
-                  return (
+            {/* Read aloud & auto-detected timers for this step */}
+            {((speechSupported && currentStep.step?.trim()) || stepTimers.length > 0) && (
+              <div className="mt-7 pt-5 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
+                {speechSupported && currentStep.step?.trim() && (
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
-                      key={candidate.id}
                       type="button"
-                      onClick={() => startOrFocusTimer(candidate)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold border-2 transition-colors"
+                      onClick={handleToggleRead}
+                      aria-pressed={speaking}
+                      aria-label={speaking ? 'Stop reading step aloud' : 'Read step aloud'}
+                      className="inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-bold border-2 transition-colors"
                       style={{
-                        background: active?.running ? 'var(--saffron)' : 'var(--brand-tint)',
+                        background: speaking ? 'var(--fresh)' : 'var(--bg)',
                         borderColor: 'var(--ink)',
-                        color: 'var(--ink)',
+                        color: speaking ? '#fff' : 'var(--ink)',
                         boxShadow: '2px 2px 0 var(--ink)',
                       }}
                     >
-                      <Timer size={16} strokeWidth={2.2} />
-                      <span>
-                        {active && !active.done
-                          ? `${formatCountdown(active.remaining)} ${active.running ? '(running)' : '(paused)'}`
-                          : `Start ${candidate.label} timer`}
-                      </span>
-                      {!active && <Plus size={14} strokeWidth={2.5} />}
+                      {speaking ? (
+                        <Square size={12} fill="currentColor" strokeWidth={2} />
+                      ) : (
+                        <Volume2 size={16} strokeWidth={2.2} />
+                      )}
+                      <span>{speaking ? 'Stop' : 'Read aloud'}</span>
                     </button>
-                  )
-                })}
+
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoRead}
+                      aria-pressed={autoRead}
+                      className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full text-xs sm:text-sm font-bold border-[1.5px] transition-colors"
+                      style={{
+                        background: autoRead ? 'var(--saffron)' : 'var(--bg)',
+                        borderColor: autoRead ? 'var(--ink)' : 'var(--border)',
+                        color: 'var(--ink)',
+                      }}
+                    >
+                      {autoRead && <Check size={14} strokeWidth={2.75} />}
+                      <span>Auto-read</span>
+                    </button>
+                  </div>
+                )}
+
+                {stepTimers.length > 0 && (
+                  <div className="flex flex-wrap gap-2.5">
+                    {stepTimers.map(candidate => {
+                      const key = `${currentStep.number}-${candidate.id}`
+                      const active = timers.find(t => t.key === key)
+                      return (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          onClick={() => startOrFocusTimer(candidate)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold border-2 transition-colors"
+                          style={{
+                            background: active?.running ? 'var(--saffron)' : 'var(--brand-tint)',
+                            borderColor: 'var(--ink)',
+                            color: 'var(--ink)',
+                            boxShadow: '2px 2px 0 var(--ink)',
+                          }}
+                        >
+                          <Timer size={16} strokeWidth={2.2} />
+                          <span>
+                            {active && !active.done
+                              ? `${formatCountdown(active.remaining)} ${active.running ? '(running)' : '(paused)'}`
+                              : `Start ${candidate.label} timer`}
+                          </span>
+                          {!active && <Plus size={14} strokeWidth={2.5} />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -484,7 +583,7 @@ export default function CookMode({
         <Button
           variant="secondary"
           disabled={isFirst}
-          onClick={() => setStepIdx(i => Math.max(0, i - 1))}
+          onClick={() => goToStep(stepIdx - 1)}
           className="h-[52px] px-5 sm:min-w-[140px]"
         >
           <ChevronLeft size={18} />
