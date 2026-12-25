@@ -1,6 +1,6 @@
 # Forage: Fridge-to-Table Recipe App
 
-Log what's in your fridge, find recipes you can actually cook with it, close the loop by deducting what you used, and keep a running history of every meal. A zero-cost, fully self-hosted MVP: no external recipe API, no daily rate limits.
+Log what's in your fridge, find recipes you can actually cook with it, close the loop by deducting what you used, and keep a running history of every meal. Zero-cost and self-hosted: no external recipe API, no daily rate limits.
 
 **Live:** https://forages.cv
 
@@ -17,13 +17,13 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 - **Recipe detail.** Ingredients split into "have" and "need to buy", a servings scaler that live-recalculates every quantity (proper fractions, not decimals), and step-by-step instructions.
 - **"I cooked this".** Deducts exactly what you used from your fridge. Handles unit mismatches (recipe says "2 chicken breasts", your fridge has "500g chicken breast": it estimates the conversion and lets you adjust it), then logs the meal to history.
 - **Saved recipes and shopping list.** Heart a recipe to save it. The shopping list is built live from your saved recipes plus your planned meals, grouped by recipe, with anything you already have hidden by default. Choose how far ahead it looks (this week, the next 2 weeks or the next 4); each planned meal says when it is planned, so the same recipe on two days stays two entries.
-- **Buy missing ingredients.** One-click search links to Instacart and Amazon for anything still on your list, per ingredient (affiliate-linked).
+- **Buy missing ingredients.** Calm top action bar with an Instacart list preview modal (ready for the future `/api/instacart` hook), one-tap plain-text copy, a CA / US region toggle, and expandable single-item Instacart and Amazon links configured from one file (`src/lib/shoppingLinks.js`, plain non-affiliate links until tags are set).
 - **Cooking history.** A timeline of everything you've cooked, taggable by meal type, rateable on a five-point scale, with a weekly summary and a "cook again" shortcut.
 - **Weekly meal planner.** A 7-day grid with 4 slots per day. Browse any week, schedule a recipe into any week up to 12 weeks ahead from the recipe page, copy a week into the next one (meals already there are skipped), and cook straight from the plan (same deduction flow as the recipe page).
-- **Profile and settings.** Display name, default servings and default diet (used as the starting filters on Recipes), password change, sign out, and delete account (behind a type-your-email confirmation).
+- **Profile and settings.** Display name, default servings and default diet (used as the starting filters on Recipes), store region (CA / US), password change, sign out, and delete account (behind a type-your-email confirmation).
 - **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Offline viewing and editing covers **fridge and pantry staples only**: your last saved copy stays visible with its timestamp, and changes are queued and synced when you reconnect (sign-out warns before discarding unsynced changes). Other pages still need a connection and show a clear offline message instead of an empty screen. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
 - **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Error boundaries wrap the app and each page so one broken screen cannot take the whole app down, and navigating away resets the error. Each page sets its own tab title.
-- **Auth.** Email sign-up and sign-in, forgot-password flow, resend-confirmation flow.
+- **Auth.** Google sign-in plus email sign-up, sign-in, forgot-password, and resend-confirmation flows, sent via Forage-branded HTML templates (`supabase/templates/`) over Resend custom SMTP (3,000 emails/month on the live project instead of Supabase's default 2/hour limit).
 - **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, third-party services, immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or analytics cookies).
 
 ---
@@ -165,16 +165,16 @@ All seed scripts are safe to run together or independently; they upsert by `sour
 
 ### 4. Configure Supabase Auth redirect URLs
 
-**Authentication → URL Configuration → Redirect URLs**, add:
+**Authentication → URL Configuration → Redirect URLs**, add (replace `https://forages.cv` with your own domain if self-hosting):
 
 ```
-https://your-deployed-url.vercel.app/reset-password
-https://your-deployed-url.vercel.app/fridge
+https://forages.cv/reset-password
+https://forages.cv/fridge
 http://localhost:5173/reset-password
 http://localhost:5173/fridge
 ```
 
-`/reset-password` is required for the forgot-password flow, and `/fridge` is where the sign-up confirmation email sends people back.
+`/reset-password` is required for the forgot-password flow, and `/fridge` is where email confirmation and Google OAuth send people back.
 
 ### 5. Run locally
 
@@ -186,7 +186,7 @@ npm run dev
 ### 6. Run tests
 
 ```bash
-npm test                                               # 221 Vitest unit & component tests
+npm test                                               # 254 Vitest unit & component tests
 npm run test:e2e                                       # Playwright e2e against the built app
 PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run test:e2e   # if using a preinstalled Chromium
 ```
@@ -259,7 +259,8 @@ src/
 ├── index.css                # Design tokens
 └── main.jsx
 e2e/                 # Playwright end-to-end specs + in-memory Supabase mock backend
-public/                      # favicon.svg and the app icons (192, 512, maskable, Apple touch)
+public/                      # favicon.svg, app icons, og-image.jpg, and official brands/ SVGs
+supabase/templates/          # Forage-branded HTML email templates for Supabase Auth
 vite.config.js               # Vite + Tailwind + PWA (manifest, service worker rules)
 vitest.config.js             # Vitest unit/component test config
 playwright.config.js         # Playwright e2e test config
@@ -282,7 +283,7 @@ supabase_*.sql               # Migrations, run in the order listed above
 - Automated tests (Vitest + Playwright) run against an in-memory mock backend, not real Supabase data, and have not been run on a real phone or iOS.
 - `npm run lint` passes with 0 errors and 0 warnings.
 - Fonts load from Google Fonts at runtime (when enabled in Cookie settings), so the app needs internet access to render them before they are cached.
-- Any AI-generated Iranian recipe without an uploaded `image_url` is hidden from search results (step 23) until its photo is uploaded with `scripts/upload-iranian-images.py`.
+- When self-hosting, any AI-generated Iranian recipe without an uploaded `image_url` is hidden from search results (step 23) until its photo is uploaded with `scripts/upload-iranian-images.py` (all 949 / 949 live recipes on `forages.cv` have images).
 - Affiliate links open a single-item search per ingredient (platforms don't allow multi-item cart deep-linking without an approved Shoppable/Partner API).
 - Food.com's `CookTime` field sometimes bundles passive time (freezing, marinating) with active cooking, with no way to separate them at the data level. `scripts/import-foodcom.py` clamps anything over 4 hours to null rather than show a misleading "1440 min" badge, so a small number of recipes show no time estimate.
 
@@ -316,3 +317,7 @@ supabase_*.sql               # Migrations, run in the order listed above
 - [x] GitHub Actions CI workflow (lint, unit tests, Playwright e2e)
 - [x] Vendor bundle splitting (keeps every page ready offline)
 - [x] Privacy policy page (`/privacy`) and cookie/storage consent settings
+- [x] Custom domain (`forages.cv`), Google sign-in, branded Auth email templates, and Resend SMTP (3,000 emails/month)
+- [x] 50 original Iranian recipes + 949 / 949 live recipe photos in Supabase Storage
+- [x] Redesigned shopping list buying flow (centralized store links, CA/US region, official brand logos)
+- [x] Open Graph / Twitter social preview card and HTTP security headers
