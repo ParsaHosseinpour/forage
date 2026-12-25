@@ -30,7 +30,7 @@ export default function PrivacyPage({ user = null }) {
         <PageHeader
           width="max-w-3xl"
           title="Privacy policy"
-          subtitle="Last updated December 23, 2026"
+          subtitle="Last updated December 24, 2026"
           actions={
             <Link to="/profile" className="text-[15px] font-bold underline underline-offset-4">
               Back to profile
@@ -55,7 +55,7 @@ export default function PrivacyPage({ user = null }) {
               <ArrowLeft size={15} strokeWidth={2} /> Back to home
             </Link>
             <h1 className="text-4xl sm:text-6xl">Privacy policy</h1>
-            <p className="mt-2 text-[16px]">Last updated December 23, 2026</p>
+            <p className="mt-2 text-[16px]">Last updated December 24, 2026</p>
           </div>
         </header>
       )}
@@ -73,7 +73,20 @@ export default function PrivacyPage({ user = null }) {
           <ul className="list-disc pl-5 space-y-1.5">
             <li><strong>Account details:</strong> your email address and a hashed password (managed by Supabase Auth).</li>
             <li><strong>Profile preferences:</strong> optional display name, default servings, and default diet filter.</li>
-            <li><strong>Kitchen data:</strong> fridge ingredients, pantry staples, saved recipes, shopping list ticks, meal plans, and cooking history (including meal types and ratings).</li>
+            <li><strong>Kitchen data:</strong> fridge ingredients (including optional expiry dates), pantry staples, saved recipes, shopping list ticks, meal plans, and cooking history (including meal types and ratings).</li>
+          </ul>
+        </Section>
+
+        <Section title="Cook Mode: microphone and speech">
+          <p>
+            Cook Mode uses optional browser features designed for hands-free cooking. None of them send
+            your audio or speech data to Forage’s servers:
+          </p>
+          <ul className="list-disc pl-5 space-y-1.5">
+            <li><strong>Read aloud and Auto-read:</strong> uses your browser’s built-in text-to-speech (<code>speechSynthesis</code>) to speak recipe steps aloud. Forage does not use external voice APIs.</li>
+            <li><strong>Voice commands (opt-in, off by default):</strong> only activates your microphone when you explicitly tap <strong>Voice commands</strong> inside Cook Mode. Listening pauses automatically while a step is being read aloud and shuts off immediately when you toggle it off or exit Cook Mode.</li>
+            <li><strong>How audio is handled:</strong> Forage never records, uploads, stores, or analyzes your microphone audio. Some browsers (such as Chrome and Android) send audio to their own built-in speech recognition service (for example, Google) to turn short commands like “next”, “back”, “repeat”, “pause”, and “read” into text. You can revoke microphone access anytime in your browser settings.</li>
+            <li><strong>Screen Wake Lock:</strong> keeps your screen awake while Cook Mode is open using your browser’s built-in Screen Wake Lock API, without storing or transmitting any data.</li>
           </ul>
         </Section>
 
@@ -99,11 +112,13 @@ export default function PrivacyPage({ user = null }) {
           <p>Forage relies on a small set of providers to run:</p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li><strong>Supabase</strong> for sign-in and database hosting.</li>
+            <li><strong>Resend</strong> (connected to Supabase Auth) to deliver account emails such as sign-up confirmation and password reset links.</li>
             <li><strong>Google Sign-In</strong> (optional, only if you choose “Continue with Google”), which shares your Google account email and basic profile info with Supabase Auth to sign you in.</li>
             <li><strong>Vercel</strong> for web hosting and basic server/request logs.</li>
             <li><strong>Google Fonts</strong> (only if enabled in Cookie settings), which receives your IP address when fonts are requested.</li>
             <li><strong>External image hosts</strong> when a recipe displays a photo from its original dataset source.</li>
             <li><strong>Grocery search links</strong> (such as Instacart, Amazon, Walmart, or Google Shopping), which only open when you click them. Forage does not run those retailers’ tracking scripts.</li>
+            <li><strong>Your browser’s speech provider</strong> (only if you turn on Voice commands in Cook Mode), which handles speech-to-text recognition according to your browser vendor’s privacy policy.</li>
           </ul>
         </Section>
 
