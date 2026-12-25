@@ -41,7 +41,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
         globIgnores: ['google266b18e530018546.html'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/sitemap\.xml$/, /^\/robots\.txt$/, /^\/google266b18e530018546\.html$/],
+        navigateFallbackDenylist: [/^\/sitemap\.xml$/, /^\/robots\.txt$/, /^\/google266b18e530018546\.html$/, /^\/_vercel\//],
         cleanupOutdatedCaches: true,
         // Deliberately NOT cached: Supabase API and auth responses (stale or
         // per-user data is worse than none) and recipe photos from other

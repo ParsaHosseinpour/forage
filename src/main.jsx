@@ -8,6 +8,8 @@ import PwaUpdater from './components/ui/PwaUpdater.jsx'
 import { isSupabaseConfigured } from './lib/supabaseConfig'
 import './lib/installPrompt'
 import ErrorBoundary from './components/ui/ErrorBoundary.jsx'
+import { Analytics } from '@vercel/analytics/react'
+import { SpeedInsights } from '@vercel/speed-insights/react'
 import { initConsent } from './lib/consent'
 import { CookieConsentProvider } from './components/ui/CookieConsent.jsx'
 
@@ -21,6 +23,8 @@ createRoot(document.getElementById('root')).render(
           <CookieConsentProvider>
             <App />
             <PwaUpdater />
+            <Analytics />
+            <SpeedInsights />
           </CookieConsentProvider>
         </ToastProvider>
       </ErrorBoundary>

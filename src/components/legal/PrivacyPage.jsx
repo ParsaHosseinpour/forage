@@ -64,7 +64,7 @@ export default function PrivacyPage({ user = null }) {
         <section className="py-7">
           <p className="text-[18px] leading-relaxed">
             Forage only stores what it needs to track your fridge, match recipes, save your meal plans, and
-            remember what you cooked. There are no ads, no analytics trackers, and your personal data is never sold.
+            remember what you cooked. There are no ads, no cross-site tracking cookies, and your personal data is never sold.
           </p>
         </section>
 
@@ -114,7 +114,7 @@ export default function PrivacyPage({ user = null }) {
             <li><strong>Supabase</strong> for sign-in and database hosting.</li>
             <li><strong>Resend</strong> (connected to Supabase Auth) to deliver account emails such as sign-up confirmation and password reset links.</li>
             <li><strong>Google Sign-In</strong> (optional, only if you choose “Continue with Google”), which shares your Google account email and basic profile info with Supabase Auth to sign you in.</li>
-            <li><strong>Vercel</strong> for web hosting and basic server/request logs.</li>
+            <li><strong>Vercel</strong> for web hosting, basic server/request logs, and cookieless <strong>Web Analytics &amp; Speed Insights</strong> (aggregate pageviews, referrers, device type, and load-speed metrics without cookies or cross-site tracking).</li>
             <li><strong>Google Fonts</strong> (only if enabled in Cookie settings), which receives your IP address when fonts are requested.</li>
             <li><strong>External image hosts</strong> when a recipe displays a photo from its original dataset source.</li>
             <li><strong>Grocery search links</strong> (such as Instacart, Amazon, Walmart, or Google Shopping), which only open when you click them. Forage does not run those retailers’ tracking scripts.</li>

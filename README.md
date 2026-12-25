@@ -25,7 +25,7 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 - **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Offline viewing and editing covers **fridge and pantry staples only**: your last saved copy stays visible with its timestamp, and changes are queued and synced when you reconnect (sign-out warns before discarding unsynced changes). Other pages still need a connection and show a clear offline message instead of an empty screen. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
 - **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Error boundaries wrap the app and each page so one broken screen cannot take the whole app down, and navigating away resets the error. Each page sets its own tab title.
 - **Auth.** Google sign-in plus email sign-up, sign-in, forgot-password, and resend-confirmation flows, sent via Forage-branded HTML templates (`supabase/templates/`) over Resend custom SMTP (3,000 emails/month on the live project instead of Supabase's default 2/hour limit).
-- **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, Cook Mode microphone and speech handling, third-party services (including Resend), immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or analytics cookies).
+- **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, Cook Mode microphone and speech handling, third-party services (including Resend and cookieless Vercel Web Analytics & Speed Insights), immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or tracking cookies).
 
 ---
 
@@ -38,7 +38,7 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 | Recipe data | Self-hosted in our own `recipes` table, seeded from [TheMealDB](https://www.themealdb.com/) (free, ~320 recipes), [Food.com via Hugging Face](https://huggingface.co/datasets/AkashPS11/recipes_data_food.com) (MIT licensed, 522k+ recipes with real nutrition data), and 50 hand-validated Iranian recipes |
 | PWA | `vite-plugin-pwa` (Workbox): web manifest, service worker, precached app shell |
 | Testing | Vitest + Testing Library (unit & component tests), Playwright (end-to-end against the built app with a mock backend) |
-| Hosting | Vercel, auto-deploys from `main` |
+| Hosting | Vercel, auto-deploys from `main` (cookieless Web Analytics & Speed Insights) |
 | Type | Young Serif (headings) and Albert Sans (text), loaded from Google Fonts |
 | Affiliate links | Instacart + Amazon search links, per ingredient, configurable |
 
