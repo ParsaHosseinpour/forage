@@ -39,8 +39,9 @@ export default defineConfig({
       workbox: {
         // The app shell (HTML, JS, CSS, icons) is precached so the site opens offline.
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        globIgnores: ['google266b18e530018546.html'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/sitemap\.xml$/, /^\/robots\.txt$/],
+        navigateFallbackDenylist: [/^\/sitemap\.xml$/, /^\/robots\.txt$/, /^\/google266b18e530018546\.html$/],
         cleanupOutdatedCaches: true,
         // Deliberately NOT cached: Supabase API and auth responses (stale or
         // per-user data is worse than none) and recipe photos from other
