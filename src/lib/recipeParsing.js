@@ -465,20 +465,69 @@ export function parseInstructions(text) {
   return []
 }
 
-const DURATION_ACTION_RE = /\b(?:chill|rest|marinate|refrigerate|freeze|rise|proof|soak|bake|roast|simmer|boil|cook|braise|steam|fry|saut[eé]|grill|broil|let stand|leave)\b[^.;]{0,45}?\b(?:(\d+(?:\.\d+)?)\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)|half\s+an)\s*(hours?|hrs?|minutes?|mins?)\b/gi
+const EST_WORD_NUMS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45,
+  fifty: 50, sixty: 60, a: 1, an: 1, half: 0.5,
+}
+
+const EST_COOK_ACTION_RE = /\b(?:chill|rest|marinate|refrigerat(?:e|or)|fridge|freeze|rise|proof|soak|bake|roast|simmer|boil|cook|braise|steam|fry|saut[eé]|grill|broil|poach|stew|heat|warm|brown|sear|toast|microwave|let\s+stand|let\s+sit|let\s+rest|let\s+cool|cool|set\s+aside|leave|steep|infuse|reduce|caramelize|sweat|soften|blanch)\b/i
+const EST_STORAGE_RE = /\b(?:keep|keeps|store|lasts?|shelf|ahead|in\s+advance|before\s+serving|eat\s+within|consume\s+within|defrost|up\s+to\s+\d+\s+(?:days?|weeks?|months?)|refrigerate\s+for\s+up\s+to|freeze\s+for\s+up\s+to)\b/i
+const EST_DURATION_RE = /(?:\b(\d+)\s*(?:hours?|hrs?)\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?)\b|\b(\d+)\s*(?:and\s+a\s+half|½)\s*(hours?|hrs?)\b|\b(one|two|three|four|an?)\s+and\s+(?:a\s+)?half\s*(hours?|hrs?)\b|\b(\d+(?:\.\d+)?)\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)\b|\b(\d+\s*\/\s*\d+)\s*(hours?|hrs?|minutes?|mins?)\b|\b(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)\b|\b(half\s+an|an?)\s*(hour|hr)\b|\b(one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty(?:-five)?|fifty|sixty)\s*(hours?|hrs?|minutes?|mins?)\b)/gi
+
+function parseDurationTokenMinutes(m) {
+  if (m[1] && m[2]) {
+    return parseInt(m[1], 10) * 60 + parseInt(m[2], 10)
+  }
+  if (m[3] && m[4]) {
+    return (parseInt(m[3], 10) + 0.5) * 60
+  }
+  if (m[5] && m[6]) {
+    return ((EST_WORD_NUMS[m[5].toLowerCase()] ?? 1) + 0.5) * 60
+  }
+  if (m[7] && m[8] && m[9]) {
+    const hi = parseFloat(m[8])
+    return m[9].toLowerCase().startsWith('h') ? hi * 60 : hi
+  }
+  if (m[10] && m[11]) {
+    const [a, b] = m[10].split('/').map((x) => parseFloat(x.trim()))
+    const val = b ? a / b : a
+    return m[11].toLowerCase().startsWith('h') ? val * 60 : val
+  }
+  if (m[12] && m[13]) {
+    const val = parseFloat(m[12])
+    return m[13].toLowerCase().startsWith('h') ? val * 60 : val
+  }
+  if (m[14] && m[15]) {
+    return m[14].toLowerCase().startsWith('half') ? 30 : 60
+  }
+  if (m[16] && m[17]) {
+    const val = EST_WORD_NUMS[m[16].toLowerCase()] ?? 0
+    return m[17].toLowerCase().startsWith('h') ? val * 60 : val
+  }
+  return 0
+}
 
 export function estimateCookTime(steps = [], rawText = '') {
-  const source = rawText || steps.map((s) => (typeof s === 'string' ? s : s.step || '')).join(' ')
-  if (source) {
+  const source = String(rawText || steps.map((s) => (typeof s === 'string' ? s : s.step || '')).join(' '))
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+  if (source.trim()) {
+    const sentences = source.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
     let totalExplicit = 0
     let matches = 0
-    for (const m of source.matchAll(DURATION_ACTION_RE)) {
-      const upper = m[2] ? parseFloat(m[2]) : m[3] ? parseFloat(m[3]) : 0.5
-      const unit = m[4].toLowerCase()
-      const mins = unit.startsWith('h') ? upper * 60 : upper
-      if (mins > 0 && mins <= 480) {
-        totalExplicit += mins
-        matches += 1
+    for (const sent of sentences) {
+      if (EST_STORAGE_RE.test(sent)) continue
+      if (!EST_COOK_ACTION_RE.test(sent)) continue
+      for (const m of sent.matchAll(EST_DURATION_RE)) {
+        const prefix = sent.slice(Math.max(0, (m.index ?? 0) - 12), m.index ?? 0)
+        // Skip back-references like "After two hours, remove the lid..."
+        if (/\bafter\s+(?:about\s+|roughly\s+)?$/i.test(prefix)) continue
+        const mins = parseDurationTokenMinutes(m)
+        if (mins > 0 && mins <= 480) {
+          totalExplicit += mins
+          matches += 1
+        }
       }
     }
     if (matches > 0 && totalExplicit >= 10) {

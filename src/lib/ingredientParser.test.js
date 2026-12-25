@@ -106,5 +106,21 @@ describe('recipeParsing regression fixes (audit batch)', () => {
     expect(steps.length).toBeGreaterThanOrEqual(2)
     expect(steps.map((s) => s.step).join(' ')).not.toMatch(/▢|\t/)
   })
+
+  it('estimates cook times from full sentences, word/fraction durations, and ignores back-references and storage notes', async () => {
+    const { estimateCookTime } = await import('./recipeParsing')
+    // Long gap (>45 chars) between "Bake" and "1 hour" (Golabki regression)
+    const golabki = 'Cook and stir onion in hot butter until tender, 5 to 10 minutes. Bake in the preheated oven until cabbage is tender and meat is cooked through, about 1 hour.'
+    expect(estimateCookTime([], golabki)).toBe(80)
+    // Word numbers, mixed fractions, and compound durations
+    expect(estimateCookTime([], 'Simmer covered for two and a half hours. Let rest half an hour.')).toBe(190)
+    expect(estimateCookTime([], 'Cover and bake 1 hr 30 mins. Let cool in the refrigerator for 1 – 2 hours.')).toBe(220)
+    // Back-reference "After two hours" must not double-count
+    const stew = 'Cover and cook for about two hours, or until tender. After two hours, remove the lid and cook for a further 20 minutes.'
+    expect(estimateCookTime([], stew)).toBe(150)
+    // Fridge chill / set aside phrases count; shelf-life storage notes do not
+    expect(estimateCookTime([], 'Let the soup cool in the fridge for 1 hr or so.')).toBe(70)
+    expect(estimateCookTime([], 'Set aside for an hour or so to brine. Keeps in the fridge for 3 days.')).toBe(70)
+  })
 })
 
