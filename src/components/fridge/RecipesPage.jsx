@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { ChevronLeft, RefreshCw, Users } from 'lucide-react'
+import { ChevronLeft, RefreshCw } from 'lucide-react'
 import { useFridge } from '../../hooks/useFridge'
 import { useSavedRecipes } from '../../hooks/useSavedRecipes'
 import { usePantry } from '../../hooks/usePantry'
@@ -35,45 +35,6 @@ import PageHeader from '../layout/PageHeader'
 // each card. The other three named modes remain available and distinct
 // for anyone who explicitly wants "fewest missing" or "most matching" etc.
 const DEFAULT_FILTERS = { diet: '', maxTime: '', sort: 'popularity', query: '', cuisine: '', useSoon: false }
-
-const SERVING_OPTIONS = [
-  { label: '1 Person',    value: 1 },
-  { label: '2 People',    value: 2 },
-  { label: '4 People',    value: 4 },
-  { label: '6+ Family',   value: 6 },
-]
-
-function QuickServingSelector({ value, onChange }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className="text-sm font-semibold flex items-center gap-1.5" style={{ whiteSpace: 'nowrap' }}>
-        <Users size={15} strokeWidth={1.75} style={{ color: 'var(--ink-muted)' }} />
-        Servings
-      </span>
-      <div className="flex gap-1 overflow-x-auto no-scrollbar">
-        {SERVING_OPTIONS.map(opt => {
-          const active = value === opt.value
-          return (
-            <button
-              key={opt.value}
-              onClick={() => onChange(active ? null : opt.value)}
-              className="px-3 py-1 rounded-full text-[13px] border-[1.5px] transition-colors duration-100 whitespace-nowrap"
-              aria-pressed={active}
-              style={{
-                background:  active ? 'var(--saffron)' : 'var(--surface)',
-                borderColor: 'var(--ink)',
-                color:       active ? 'var(--ink)'     : 'var(--ink-muted)',
-                fontWeight:  active ? 600 : 500,
-              }}
-            >
-              {opt.label}
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
 
 export default function RecipesPage({ user }) {
   const fridgeHook                            = useFridge(user.id)
@@ -128,16 +89,11 @@ export default function RecipesPage({ user }) {
     ? recipes.filter(r => Boolean(matchExpiringName(r)))
     : recipes
 
-  // Chips: fridge items first, then pantry staples. Past a few extra, collapse.
-  const CHIP_LIMIT = 8
-  const [showAllChips, setShowAllChips] = useState(() => initialCache?.showAllChips ?? false)
+  // Fridge items first, then pantry staples (shown inside the Filters sheet).
   const chips = [
     ...fridgeNames.map(name => ({ name, kind: 'fridge' })),
     ...staples.filter(n => !fridgeNames.includes(n)).map(name => ({ name, kind: 'staple' })),
   ]
-  const collapsible = chips.length > CHIP_LIMIT + 2
-  const visibleChips = showAllChips || !collapsible ? chips : chips.slice(0, CHIP_LIMIT)
-  const hiddenChipCount = chips.length - visibleChips.length
 
   const hasSearched             = useRef(Boolean(initialCache))
   const mountedRef              = useRef(true)
@@ -218,10 +174,9 @@ export default function RecipesPage({ user }) {
       nextOffset:     queryRef.current.nextOffset,
       filters,
       globalServings,
-      showAllChips,
       scrollY:        listScrollRef.current,
     })
-  }, [user.id, initialDone, loading, fridgeLoading, pantryLoading, recipes, hasMore, filters, globalServings, showAllChips])
+  }, [user.id, initialDone, loading, fridgeLoading, pantryLoading, recipes, hasMore, filters, globalServings])
 
   const fetchBatch = useCallback((ing, activeFilters, startOffset, existingIds) => (
     fetchRecipeBatch({
@@ -469,11 +424,11 @@ export default function RecipesPage({ user }) {
   const tooFewIngredients = !fridgeLoading && !pantryLoading && allIngredients.length < 1 && !hasBrowseFilter
 
   return (
-    <div className="max-w-5xl mx-auto px-5 py-8">
+    <div className="max-w-5xl mx-auto px-5 pt-5 pb-8 sm:py-8">
 
       {/* Header */}
       {!selected && (
-        <div className="mb-8">
+        <div className="mb-4 sm:mb-6">
           <PageHeader
             title="Recipes"
             art="Tomatoes"
@@ -490,47 +445,6 @@ export default function RecipesPage({ user }) {
             </>}
           />
 
-          {/* Ingredient chips — capped so a full fridge doesn't push recipes off screen */}
-          {allIngredients.length > 0 && (
-            <div className="mb-4">
-              <div className="flex flex-wrap items-center gap-2">
-                {visibleChips.map(({ name, kind }) => (
-                  <span key={`${kind}-${name}`} className="text-[13px] px-3 py-1 rounded-full border-[1.5px]"
-                        style={kind === 'staple'
-                          ? { background: 'var(--fresh-tint)', borderColor: 'var(--ink)', color: 'var(--fresh)' }
-                          : { background: 'var(--surface)',    borderColor: 'var(--ink)',     color: 'var(--ink)' }}>
-                    {name}
-                  </span>
-                ))}
-                {hiddenChipCount > 0 && (
-                  <button
-                    onClick={() => setShowAllChips(true)}
-                    className="text-[13px] font-semibold px-2.5 py-1 rounded-[6px]"
-                    style={{ color: 'var(--brand)' }}
-                  >
-                    +{hiddenChipCount} more
-                  </button>
-                )}
-                {showAllChips && chips.length > CHIP_LIMIT + 2 && (
-                  <button
-                    onClick={() => setShowAllChips(false)}
-                    className="text-[13px] font-semibold px-2.5 py-1 rounded-[6px]"
-                    style={{ color: 'var(--brand)' }}
-                  >
-                    Show fewer
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* BUG 2: Quick serving selector */}
-          {!tooFewIngredients && displayedRecipes.length > 0 && (
-            <div className="mb-4">
-              <QuickServingSelector value={globalServings} onChange={setGlobalServings} />
-            </div>
-          )}
-
           <FilterBar
             filters={filters}
             onChange={handleFiltersChange}
@@ -539,6 +453,9 @@ export default function RecipesPage({ user }) {
             searchInput={searchInput}
             onSearchInputChange={setSearchInput}
             expiringCount={expiringItems.length}
+            globalServings={globalServings}
+            onGlobalServingsChange={setGlobalServings}
+            ingredientChips={chips}
           />
         </div>
       )}
