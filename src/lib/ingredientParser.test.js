@@ -74,3 +74,37 @@ describe('detectCategory and non-numeric measures', () => {
     expect(parseIngredient('Drizzle olive oil')).toMatchObject({ name: 'Olive oil', quantity: null, unit: 'drizzle' })
   })
 })
+
+describe('recipeParsing regression fixes (audit batch)', () => {
+  it('handles pack-counts, hyphenated sizes, container words, cloves, HTML entities, and trailing units', async () => {
+    const { parseIngredientLine } = await import('./recipeParsing')
+    expect(parseIngredientLine('10 8-inch flour tortillas')).toEqual({ amount: 10, unit: '', name: '8-inch flour tortillas' })
+    expect(parseIngredientLine('2 400g Cans Can of chickpeas')).toEqual({ amount: 800, unit: 'g', name: 'chickpeas' })
+    expect(parseIngredientLine('3 400g Cans Chopped Tomatoes')).toEqual({ amount: 1200, unit: 'g', name: 'Tomatoes' })
+    expect(parseIngredientLine('1 – 14-ounce can Condensed Milk')).toEqual({ amount: 14, unit: 'oz', name: 'Condensed Milk' })
+    expect(parseIngredientLine('8-ounce sliced mushrooms')).toEqual({ amount: 8, unit: 'oz', name: 'mushrooms' })
+    expect(parseIngredientLine('400ml can Coconut cream')).toEqual({ amount: 400, unit: 'ml', name: 'Coconut cream' })
+    expect(parseIngredientLine('14 oz jar Chickpeas')).toEqual({ amount: 14, unit: 'oz', name: 'Chickpeas' })
+    expect(parseIngredientLine('1-2 oz chocolate')).toEqual({ amount: 1, unit: 'oz', name: 'chocolate' })
+    expect(parseIngredientLine('3 Cloves')).toEqual({ amount: 3, unit: '', name: 'cloves' })
+    expect(parseIngredientLine('1/4 clove')).toEqual({ amount: 0.25, unit: '', name: 'clove' })
+    expect(parseIngredientLine('5 chopped cloves Garlic')).toEqual({ amount: 5, unit: 'clove', name: 'Garlic' })
+    expect(parseIngredientLine('4 celery stalk')).toEqual({ amount: 4, unit: 'stalk', name: 'celery' })
+    expect(parseIngredientLine('3 DOLE&reg; Banana')).toEqual({ amount: 3, unit: '', name: 'DOLE Banana' })
+  })
+
+  it('splits bare numbered MealDB steps and strips ▢ checkboxes and tabs', async () => {
+    const { parseInstructions } = await import('./recipeParsing')
+    const raw = '1\r\nSieve flour and mix together with baking powder and salt.\r\n2\r\nAdd water and knead the dough for 10 minutes.\r\n3\r\nCover and let rise until doubled.'
+    expect(parseInstructions(raw)).toEqual([
+      { number: 1, step: 'Sieve flour and mix together with baking powder and salt.' },
+      { number: 2, step: 'Add water and knead the dough for 10 minutes.' },
+      { number: 3, step: 'Cover and let rise until doubled.' },
+    ])
+    const boxRaw = 'Cook potatoes until tender.\r\n▢\r\n\tMash with butter and cream until smooth.\r\n▢\r\n\tRoll thin and cook on griddle.'
+    const steps = parseInstructions(boxRaw)
+    expect(steps.length).toBeGreaterThanOrEqual(2)
+    expect(steps.map((s) => s.step).join(' ')).not.toMatch(/▢|\t/)
+  })
+})
+

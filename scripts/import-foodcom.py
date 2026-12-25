@@ -177,8 +177,8 @@ def parse_duration_minutes(value):
 _MEAT_KW = (
     'chicken', 'beef', 'steak', 'veal', 'pork', 'lamb', 'turkey', 'duck', 'bacon',
     'sausage', 'ham', 'venison', 'goat', 'rabbit', 'quail', 'chorizo', 'pancetta',
-    'gelatin', 'hamburger', 'prosciutto', 'salami', 'pepperoni',
-    'beef broth', 'beef stock', 'chicken broth', 'chicken stock',
+    'gelatin', 'gelatine', 'marshmallow', 'hamburger', 'prosciutto', 'salami',
+    'pepperoni', 'beef broth', 'beef stock', 'chicken broth', 'chicken stock',
 )
 _FISH_KW = (
     'fish', 'salmon', 'tuna', 'cod', 'shrimp', 'prawn', 'crab', 'lobster',
@@ -188,18 +188,21 @@ _FISH_KW = (
 _DAIRY_KW = (
     'milk', 'cheese', 'butter', 'cream', 'creme fraiche', 'yogurt', 'yoghurt',
     'ghee', 'cool whip', 'ricotta', 'mozzarella', 'parmesan', 'feta', 'cheddar',
-    'monterey jack', 'ranch dressing',
+    'monterey jack', 'ranch dressing', 'half-and-half', 'half and half',
+    'margarine', 'chocolate chips', 'whipped cream', 'sweetened condensed',
+    'evaporated milk',
 )
-_EGG_KW = ('egg',)
+_EGG_KW = ('egg', 'mayonnaise', 'mayo', 'aioli')
 _GLUTEN_KW = (
     'flour', 'wheat', 'bread', 'breadcrumbs', 'panko', 'pasta', 'spaghetti',
     'rigatoni', 'macaroni', 'noodle', 'bulgur', 'barley', 'rye', 'couscous',
     'tortilla', 'bun', 'bagel', 'cracker', 'graham', 'cookie', 'oreo', 'biscuit',
-    'crescent', 'dinner roll', 'bread roll', 'pastry', 'phyllo', 'filo',
-    'strudel', 'bruschetta', 'baguette', 'seitan', 'farro', 'spelt', 'kamut',
-    'semolina', 'orzo', 'gnocchi', 'dumpling', 'wonton', 'ravioli', 'tortellini',
-    'ramen', 'udon', 'soba', 'beer', 'ale', 'malt', 'soy sauce', 'worcestershire',
-    'wild rice blend',
+    'crescent', 'dinner roll', 'bread roll', 'english muffin', 'pastry',
+    'pie crust', 'pie shell', 'tart shell', 'phyllo', 'filo', 'strudel',
+    'bruschetta', 'baguette', 'seitan', 'farro', 'spelt', 'kamut', 'semolina',
+    'orzo', 'gnocchi', 'dumpling', 'wonton', 'ravioli', 'tortellini', 'ramen',
+    'udon', 'soba', 'beer', 'ale', 'malt', 'soy sauce', 'shoyu', 'ketjap',
+    'kecap', 'maggi', 'worcestershire', 'wild rice blend', 'grape-nut', 'grapenut',
 )
 _GLUTEN_SAFE = (
     'cornflour', 'corn flour', 'rice flour', 'almond flour', 'coconut flour',
@@ -207,18 +210,22 @@ _GLUTEN_SAFE = (
     'gluten-free', 'tamari',
 )
 _CARB_KW = (
-    'rice', 'pasta', 'bread', 'baguette', 'potato', 'sugar', 'flour', 'noodle',
-    'tortilla', 'corn', 'oats', 'honey', 'pastry', 'phyllo', 'filo', 'crescent',
-    'cookie', 'graham', 'cracker', 'bulgur', 'breadcrumbs', 'panko', 'syrup',
-    'barbecue sauce', 'spaghetti sauce',
+    'rice', 'pasta', 'spaghetti', 'bread', 'baguette', 'potato', 'sugar', 'flour',
+    'noodle', 'tortilla', 'corn', 'oats', 'honey', 'pastry', 'phyllo', 'filo',
+    'crescent', 'cookie', 'graham', 'cracker', 'bulgur', 'breadcrumbs', 'panko',
+    'syrup', 'barbecue sauce', 'spaghetti sauce', 'tomato juice', 'jelly', 'jam',
+    'marmalade', 'sweetened condensed', 'pineapple', 'raisin', 'apple', 'banana',
+    'ketjap', 'maple syrup', 'english muffin', 'biscuit',
 )
 _LEGUME_KW = ('bean', 'lentil', 'chickpea', 'pea', 'peanut', 'soy', 'tofu', 'tempeh')
+_NON_PALEO_EXTRA_KW = ('canola oil', 'vegetable oil', 'soybean oil', 'margarine', 'mayonnaise', 'worcestershire')
 _NON_DAIRY_SUBS = (
     'coconut milk', 'coconut cream', 'almond milk', 'soy milk', 'oat milk',
     'rice milk', 'cashew milk', 'peanut butter', 'almond butter',
     'cashew butter', 'cocoa butter', 'shea butter', 'creamed corn', 'cream of ',
+    'vegan margarine', 'vegan butter', 'dairy-free', 'dairy free',
 )
-_ANIMAL_NON_VEGAN_KW = ('honey',)
+_ANIMAL_NON_VEGAN_KW = ('honey', 'mayonnaise', 'mayo', 'aioli')
 
 
 def _has_word(ingredients_lower, keywords, exclusions=()):
@@ -238,30 +245,36 @@ def _has_dairy_real(ingredients_lower):
     return _has_word(ingredients_lower, _DAIRY_KW, _NON_DAIRY_SUBS)
 
 
-def derive_diet_tags(ingredients):
+def derive_diet_tags(ingredients, instructions_text=''):
     lower = [i.lower() for i in ingredients if i]
+    instr_low = (instructions_text or '').lower()
     has_meat = _has_any(lower, _MEAT_KW)
     has_fish = _has_any(lower, _FISH_KW)
     has_dairy = _has_dairy_real(lower)
     # Use strict word boundary so "eggplant" does not trigger "egg"
-    has_egg = any(re.search(r'\beggs?\b', ing) for ing in lower)
+    has_egg = any(re.search(r'\beggs?\b|\bmayonnaise\b|\bmayo\b|\baioli\b', ing) for ing in lower)
     has_honey = _has_any(lower, _ANIMAL_NON_VEGAN_KW)
     has_gluten = _has_word(lower, _GLUTEN_KW, _GLUTEN_SAFE)
+    has_gluten_in_steps = bool(re.search(
+        r'\b(pie shell|pie crust|grapenuts?|grape-nuts?|ketjap|kecap|english muffins?|biscuit mix|bread ?crumbs?|noodles?)\b',
+        instr_low,
+    )) and not re.search(r'\b(gluten[- ]free|rice noodles?|rice vermicelli|serve with|served with)\b', instr_low)
     has_carb = _has_any(lower, _CARB_KW)
     has_legume = _has_any(lower, _LEGUME_KW)
+    has_non_paleo = _has_any(lower, _NON_PALEO_EXTRA_KW)
 
     tags = []
     if not has_meat and not has_fish:
         tags.append('vegetarian')
         if not has_dairy and not has_egg and not has_honey:
             tags.append('vegan')
-    if not has_gluten:
+    if not has_gluten and not has_gluten_in_steps:
         tags.append('gluten free')
     if not has_dairy:
         tags.append('dairy free')
     if not has_carb and not has_legume:
         tags.append('ketogenic')
-    if not has_gluten and not has_dairy and not has_legume and not has_carb:
+    if not has_gluten and not has_gluten_in_steps and not has_dairy and not has_legume and not has_carb and not has_non_paleo:
         tags.append('paleo')
     return tags
 
@@ -749,6 +762,10 @@ _SIGNATURE_PATTERNS = (
     re.compile(r'\s*Courtesy\s+of\s+(?:the\s+)?[A-Z][A-Za-z0-9\'\s&-]{2,40}\.?\s*$'),
     re.compile(r'\s*The\s+above\s+recipe\s+is\s+from\b.*$', re.IGNORECASE),
     re.compile(r'\s*From\s+The\s+[A-Z][A-Za-z\s]{2,40}"[^"]{2,40}"\s*$'),
+    # Trailing website / URL spam chatter (e.g. Breakfast Pizza II)
+    re.compile(r'\s*A\s+family\s+oriented\s+website\b.*$', re.IGNORECASE),
+    re.compile(r'\s*(?:https?://|www\.)\S+.*$', re.IGNORECASE),
+    re.compile(r'\s*"From\s+[^"]{2,50}\([^)]{2,30}\)"\s*(?:-\s*)*$', re.IGNORECASE),
     # Trailing decorative divider left after stripping markers
     re.compile(r'\s*(?:-\s*){4,}\s*$'),
     re.compile(r'\s*\*{3,}\s*$'),
@@ -855,7 +872,7 @@ def transform_row(row):
     cuisine_raw = row.get('RecipeCategory')
     cuisine = str(cuisine_raw).strip() if cuisine_raw and str(cuisine_raw).strip().lower() != 'nan' else None
 
-    tags = derive_diet_tags(parts)
+    tags = derive_diet_tags(parts, instructions_text)
 
     def _num(key):
         v = row.get(key)

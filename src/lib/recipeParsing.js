@@ -19,6 +19,12 @@ const NAMED_ENTITIES = {
   quot: '"',
   apos: "'",
   nbsp: ' ',
+  reg: '',
+  trade: '',
+  deg: '°',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
 }
 
 export function decodeHtmlEntities(text) {
@@ -110,6 +116,24 @@ const UNIT_PATTERN = Object.keys(UNIT_CANONICAL)
 
 // Check hyphenated mixed numbers ("2-1/2 cups") BEFORE range matching ("1 -2 tsp").
 const HYPHEN_MIXED_RE = /^(\d+)\s*[-–—]\s*(\d+\/\d+|[½¼¾⅓⅔⅛])\s*/
+const PACK_UNIT_PATTERN = 'fl\\s+oz|g|gm|gms|grams?|kg|ml|l|oz|ozs|ounces?|lb|lbs|pounds?'
+// e.g. "2 400g Cans Can of chickpeas", "3 400g Cans Chopped Tomatoes", "1 – 14-ounce can Condensed Milk"
+// Deliberately avoids multiplying ranges like "1-2 oz chocolate".
+const PACK_COUNT_SIZE_RE = new RegExp(
+  `^(\\d+(?:\\.\\d+)?)\\s+(?:[-–—]\\s*)?(\\d+(?:\\.\\d+)?)(?:-(${PACK_UNIT_PATTERN})\\b\\.?\\s*(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\\s*)*|\\s*(${PACK_UNIT_PATTERN})\\b\\.?\\s+(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\\s+)+)(?:of\\s+)?(.+)$`,
+  'i',
+)
+// e.g. "10 8-inch flour tortillas" — keep count (10) separate from dimension (8-inch)
+const COUNT_HYPHEN_DIM_RE = /^(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?\s*[-–—]\s*(?:inch|inches|in|cm|mm|foot|ft)\b.*)$/i
+// e.g. "8-ounce sliced mushrooms"
+const HYPHEN_UNIT_RE = new RegExp(
+  `^(\\d+(?:\\.\\d+)?)\\s*[-–—]\\s*(${PACK_UNIT_PATTERN})\\b\\.?\\s*(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\\s*)*(?:of\\s+)?(.+)$`,
+  'i',
+)
+const MEASURED_CONTAINER_UNITS = new Set(['g', 'kg', 'ml', 'L', 'oz', 'lb', 'fl oz'])
+const TRAILING_CONTAINER_RE = /^(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\s+)+(?:of\s+)?/i
+const PREP_BEFORE_UNIT_RE = /^(?:(?:fresh|dried|chopped|diced|sliced|minced|thin|thick|whole|cut\s+into\s+[\d.]+\s*(?:cm|mm|in|inch)[-–—\s]*thick)\s+)+/i
+const TRAILING_UNIT_RE = /^(.+?)\s+(stalks?|sprigs?|slices?)$/i
 const NUM_TOKEN = '(?:\\d+\\s+[\\d/½¼¾⅓⅔⅛]+|\\d+[½¼¾⅓⅔⅛]|\\d+/\\d+|\\d+(?:\\.\\d+)?|[½¼¾⅓⅔⅛])'
 const LEADING_QTY_RE = new RegExp(`^(${NUM_TOKEN})(?:\\s*[-–—]\\s*${NUM_TOKEN})?\\s*`, 'i')
 const LEADING_UNIT_RE = new RegExp(`^(${UNIT_PATTERN})\\b\\.?\\s*`, 'i')
@@ -192,6 +216,42 @@ export function parseIngredientLine(line) {
   const raw = decodeHtmlEntities(String(line)).replace(/\s+/g, ' ').trim()
   if (!raw) return { amount: null, unit: '', name: '' }
 
+  // Case 1a0: Count + hyphenated dimension ("10 8-inch flour tortillas")
+  const dimMatch = raw.match(COUNT_HYPHEN_DIM_RE)
+  if (dimMatch) {
+    return {
+      amount: Math.round(parseFloat(dimMatch[1]) * 1000) / 1000,
+      unit: '',
+      name: stripLeadingNoise(dimMatch[2]) || dimMatch[2].trim(),
+    }
+  }
+
+  // Case 1a0b: Count + pack size ("2 400g Cans Can of chickpeas", "1 – 14-ounce can Condensed Milk")
+  const packMatch = raw.match(PACK_COUNT_SIZE_RE)
+  if (packMatch) {
+    const total = parseFloat(packMatch[1]) * parseFloat(packMatch[2])
+    const unit = canonicalUnit(packMatch[3] || packMatch[4])
+    const name = stripLeadingNoise(packMatch[5]) || packMatch[5].trim()
+    return {
+      amount: Math.round(total * 1000) / 1000,
+      unit,
+      name,
+    }
+  }
+
+  // Case 1a0c: Hyphenated weight/volume unit ("8-ounce sliced mushrooms")
+  const hyphenUnitMatch = raw.match(HYPHEN_UNIT_RE)
+  if (hyphenUnitMatch) {
+    const amt = parseFloat(hyphenUnitMatch[1])
+    const unit = canonicalUnit(hyphenUnitMatch[2])
+    const name = stripLeadingNoise(hyphenUnitMatch[3]) || hyphenUnitMatch[3].trim()
+    return {
+      amount: Math.round(amt * 1000) / 1000,
+      unit,
+      name,
+    }
+  }
+
   // Case 1a: Hyphenated mixed number ("2-1/2 cups Flour")
   let amountVal = NaN
   let rest = raw
@@ -223,15 +283,53 @@ export function parseIngredientLine(line) {
       rest = rest.slice(parenBeforeUnit[0].length).trim()
     }
 
-    const unitMatch = rest.match(LEADING_UNIT_RE)
+    let unitMatch = rest.match(LEADING_UNIT_RE)
     if (unitMatch) {
       unit = canonicalUnit(unitMatch[1])
       rest = rest.slice(unitMatch[0].length).trim()
+    } else {
+      // Handle prep adjectives right before a unit (e.g. "5 chopped cloves Garlic", "1 fresh sprig Rosemary")
+      const prepMatch = rest.match(PREP_BEFORE_UNIT_RE)
+      if (prepMatch) {
+        const afterPrep = rest.slice(prepMatch[0].length).trim()
+        const prepUnitMatch = afterPrep.match(LEADING_UNIT_RE)
+        if (prepUnitMatch) {
+          unit = canonicalUnit(prepUnitMatch[1])
+          rest = afterPrep.slice(prepUnitMatch[0].length).trim()
+          unitMatch = prepUnitMatch
+        }
+      }
     }
 
-    const cleanedName = stripLeadingNoise(rest)
+    // Strip redundant container word after weight/volume size ("400ml can Coconut cream", "14 oz jar Chickpeas")
+    if (MEASURED_CONTAINER_UNITS.has(unit)) {
+      rest = rest.replace(TRAILING_CONTAINER_RE, '').trim()
+    }
+
+    const roundedAmt = Math.round(amountVal * 1000) / 1000
+    let cleanedName = stripLeadingNoise(rest)
+
+    // Standalone whole cloves spice ("3 Cloves", "1/4 clove") — never leave unit='clove' + name='1/4 clove'
+    if (unit === 'clove' && !cleanedName) {
+      const isPlural = unitMatch && /cloves/i.test(unitMatch[1])
+      return {
+        amount: roundedAmt,
+        unit: '',
+        name: isPlural || roundedAmt > 1 ? 'cloves' : 'clove',
+      }
+    }
+
+    // Trailing stalk/sprig/slice unit ("4 celery stalk", "2 Lemongrass Stalks", "2 rosemary sprigs")
+    if (!unit && cleanedName) {
+      const trailMatch = cleanedName.match(TRAILING_UNIT_RE)
+      if (trailMatch) {
+        unit = canonicalUnit(trailMatch[2])
+        cleanedName = trailMatch[1].trim()
+      }
+    }
+
     return {
-      amount: Math.round(amountVal * 1000) / 1000,
+      amount: roundedAmt,
       unit,
       name: cleanedName || raw,
     }
@@ -269,6 +367,8 @@ const LABELED_STEP_RE = /^([A-Z][A-Za-z0-9 &'-]{1,32}):\s+(.+)$/
 
 function normalizeStepText(step) {
   return decodeHtmlEntities(String(step || ''))
+    .replace(/[\u25a2\u25a1\u25aa]/g, ' ')
+    .replace(/\t+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\s*(?:pro\s+tips?|tips?|chef'?s?\s+notes?|notes?)\s*:\s*$/i, '')
     .trim()
@@ -276,7 +376,12 @@ function normalizeStepText(step) {
 
 export function parseInstructions(text) {
   if (!text || String(text).trim().length < 50) return []
-  const clean = decodeHtmlEntities(String(text)).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
+  const clean = decodeHtmlEntities(String(text))
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]*[\u25a2\u25a1\u25aa][ \t]*/g, '\n\n')
+    .replace(/\t+/g, ' ')
+    .trim()
 
   // Strategy 1: numbered steps (1. ... or 1) ...)
   const numbered = clean.match(/(?:^|\n)\s*\d+[.)]\s+[^\n]+/g)
@@ -288,6 +393,18 @@ export function parseInstructions(text) {
       }))
       .filter((s) => s.step.length > 15)
     if (steps.length > 0) return steps
+  }
+
+  // Strategy 1b: bare numbered lines ("1\nSieve flour...\n2\nAdd water...")
+  const bareNumHeaders = clean.match(/(?:^|\n)\s*\d+\s*\n/g)
+  if (bareNumHeaders && bareNumHeaders.length >= 2) {
+    const parts = clean
+      .split(/(?:^|\n)\s*\d+\s*\n/)
+      .map((s) => normalizeStepText(s))
+      .filter((s) => s.length > 15)
+    if (parts.length >= 2) {
+      return parts.map((step, i) => ({ number: i + 1, step }))
+    }
   }
 
   // Strategy 2: "STEP N" style headers (TheMealDB)
