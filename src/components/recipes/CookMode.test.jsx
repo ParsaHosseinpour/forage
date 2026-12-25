@@ -251,4 +251,19 @@ describe('CookMode', () => {
       Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: original })
     }
   })
+
+  it('restores document.body scrolling when Cook Mode closes', () => {
+    document.body.style.overflow = ''
+    const { unmount } = render(
+      <CookMode
+        title="Test Stew"
+        steps={steps}
+        ingredients={ingredients}
+        onClose={vi.fn()}
+      />
+    )
+    expect(document.body.style.overflow).toBe('hidden')
+    unmount()
+    expect(document.body.style.overflow).toBe('')
+  })
 })
