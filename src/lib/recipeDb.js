@@ -7,84 +7,13 @@
 
 import { supabase } from './supabase'
 import { normalizeIngredient } from './ingredientNormalize'
+import { ingredientMatches, fridgeContains } from './ingredientMatch'
+import { cleanRecipeTitle, parseIngredientLine, parseInstructions, estimateCookTime } from './recipeParsing'
+import { computeIngredientCoverage } from './cookUtils'
 import { weightedMatchPct } from './recipeUtils'
 
-// Re-exported so any existing `import { normalizeIngredient } from './recipeDb'`
-// keeps working unchanged.
-export { normalizeIngredient }
-
-// ─── Ingredient normalization ─────────────────────────────────────────────────
-
-/**
- * Word-boundary ingredient match — mirrors ingredient_matches() Postgres function.
- *
- * Guards against false positives like:
- *   'cream'  matching 'ice cream'   (different food)
- *   'soy'    matching 'soy sauce'   (too vague)
- *   'pepper' matching 'bell pepper' (different vegetable)
- *
- * Safe matches (intended):
- *   'egg'           ↔ 'large egg', 'eggs'
- *   'basil'         ↔ 'fresh basil'
- *   'chicken'       ↔ 'chicken breast', 'chicken thighs'
- *   'garlic'        ↔ 'garlic cloves'
- */
-function cleanForMatch(str) {
-  if (!str) return ''
-  // In recipe lines like "2 eggs, lightly beaten" or "olive oil, divided",
-  // the actual ingredient sits before the first comma; normalizing the head
-  // ensures trailing words don't prevent plural normalization (eggs -> egg).
-  const raw = String(str)
-  const head = raw.includes(',') ? raw.split(',')[0].trim() : raw
-  const source = head || raw
-  return normalizeIngredient(source)
-    .replace(/[,;:.!?()[\]]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-export function ingredientMatches(a, b) {
-  const f = cleanForMatch(a)
-  const r = cleanForMatch(b)
-  if (!f || !r) return false
-  if (f === r)  return true
-
-  // Word-boundary containment using padded strings
-  const fPad = ` ${f} `
-  const rPad = ` ${r} `
-  const rContainsF = rPad.includes(` ${f} `)
-  const fContainsR = fPad.includes(` ${r} `)
-
-  if (!rContainsF && !fContainsR) return false
-
-  const longer  = f.length >= r.length ? f : r
-  const shorter = f.length <  r.length ? f : r
-
-  // Compound foods where the component word must NOT match the compound.
-  // e.g. 'cream' alone should not cover 'ice cream' or 'sour cream'.
-  // Culinary subtypes ('heavy cream', 'double cream') are fine — they get
-  // normalised by adjective stripping anyway.
-  const COMPOUND_EXACT = new Set([
-    'ice cream', 'sour cream', 'whipped cream',
-    'peanut butter', 'almond butter', 'cashew butter',
-    'coconut milk', 'coconut cream', 'coconut oil',
-    'almond milk', 'oat milk', 'rice milk', 'soy milk',
-    'sweet potato',
-  ])
-  if (COMPOUND_EXACT.has(longer)) {
-    // Shorter must be a true prefix of the longer compound
-    return longer.startsWith(shorter + ' ') || longer === shorter
-  }
-
-  // For short tokens (≤ 4 chars), word-boundary is already sufficient
-  // guards against 'pea' matching 'peanut', 'oil' matching 'coil', etc.
-  return true
-}
-
-/** True if any fridge ingredient matches the given name */
-export function fridgeContains(ingredientName, fridgeIngredients) {
-  return fridgeIngredients.some(f => ingredientMatches(f, ingredientName))
-}
+// Re-exported so existing callers importing from './recipeDb' keep working unchanged.
+export { normalizeIngredient, ingredientMatches, fridgeContains }
 
 // ─── Count ────────────────────────────────────────────────────────────────────
 
@@ -257,29 +186,35 @@ export const getRecipeFromDb = async (id) => {
 
 // ─── Shape transformer ────────────────────────────────────────────────────────
 
-export function dbRowToRecipe(row, searchIngredients = []) {
+export function dbRowToRecipe(row, searchIngredients = [], { fridgeItems = null, pantryStaples = [] } = {}) {
   const extendedIngredients = (row.ingredient_lines ?? []).map(line => {
-    const parsed   = _parseLine(line)
+    const parsed   = parseIngredientLine(line)
     const inFridge = fridgeContains(parsed.name, searchIngredients)
-    return { ...parsed, original: line, _inFridge: inFridge }
+    const entry    = { ...parsed, original: line, _inFridge: inFridge }
+    if (inFridge && Array.isArray(fridgeItems)) {
+      const cov = computeIngredientCoverage(entry, fridgeItems, pantryStaples)
+      entry._coverage = cov.coverage
+      entry._haveQty = cov.haveQty
+      entry._neededQty = cov.neededQty
+      entry._coverageUnit = cov.unit
+    }
+    return entry
   })
 
   const usedIngs   = extendedIngredients.filter(i => i._inFridge)
   const missedIngs = extendedIngredients.filter(i => !i._inFridge)
-  const instructions = _parseInstructions(row.instructions)
+  const steps = parseInstructions(row.instructions)
+  const instructions = steps.length
+    ? [{ steps: steps.map(s => ({ ...s, equipment: [] })) }]
+    : []
 
   return {
     id:    row.id,
     _dbId: row.id,
 
-    title:          row.title,
+    title:          cleanRecipeTitle(row.title),
     image:          row.image_url  || null,
-    // TheMealDB (our seed source) doesn't provide cook time, so row.cook_time
-    // is always null today. Without a real number, the Time filter has
-    // nothing to compare against and "Quickest" sort can't tell recipes
-    // apart. Fall back to a rough estimate from the instruction step count
-    // so both features have real, differentiated data to work with.
-    readyInMinutes: row.cook_time || _estimateCookTime(instructions),
+    readyInMinutes: row.cook_time || estimateCookTime(steps, row.instructions),
     servings:       row.servings   || 4,
     sourceUrl:      row.source_url || null,
     diets:          row.tags       ?? [],
@@ -313,20 +248,6 @@ export function dbRowToRecipe(row, searchIngredients = []) {
 }
 
 /**
- * Rough cook-time estimate used only when the DB has no real cook_time
- * (currently always, since TheMealDB doesn't supply it). ~5 min per
- * instruction step plus a 10 min base, clamped to a sane range and
- * rounded to the nearest 5 minutes for a cleaner display number.
- */
-function _estimateCookTime(instructions) {
-  const steps = instructions?.[0]?.steps?.length ?? 0
-  if (steps === 0) return null
-  const raw = 10 + steps * 5
-  const clamped = Math.min(90, Math.max(10, raw))
-  return Math.round(clamped / 5) * 5
-}
-
-/**
  * Recompute match for a recipe snapshot against the CURRENT fridge contents.
  * Call this on SavedPage / HistoryPage to avoid showing stale match percentages
  * from when the recipe was originally saved.
@@ -336,139 +257,29 @@ export function refreshRecipeMatch(recipe, currentFridgeIngredients) {
   const ings = recipe.extendedIngredients ?? []
   if (!ings.length) return recipe
 
-  const refreshed = ings.map(ing => ({
-    ...ing,
-    _inFridge: fridgeContains(ing.name || '', currentFridgeIngredients),
-  }))
+  const refreshed = ings.map(ing => {
+    const parsed = parseIngredientLine(ing.original || ing.name || '')
+    const name = parsed.name || ing.name || ''
+    return {
+      ...ing,
+      name,
+      unit: ing.unit || parsed.unit || '',
+      amount: ing.amount ?? parsed.amount ?? null,
+      _inFridge: fridgeContains(name, currentFridgeIngredients),
+    }
+  })
   const used   = refreshed.filter(i => i._inFridge)
   const missed = refreshed.filter(i => !i._inFridge)
 
   return {
     ...recipe,
+    title:                 cleanRecipeTitle(recipe.title),
     extendedIngredients:   refreshed,
     usedIngredients:       used,
     missedIngredients:     missed,
     usedIngredientCount:   used.length,
     missedIngredientCount: missed.length,
   }
-}
-
-// ─── Line parser ──────────────────────────────────────────────────────────────
-
-const UNIT_RE = /^([\d½¼¾⅓⅔⅛./\s]+)\s*(kg|g|ml|l|L|oz|lb|cups?|tbsps?|tsps?|tsp|pieces?|bunches?|cloves?|slices?|cans?|handfuls?|pinch(?:es)?|fl\s*oz)\b\s*/i
-const NOISE_PREFIX = /^(of|the|a|an|some|into|for|with|about)\s+/gi
-
-function _parseLine(line) {
-  if (!line) return { amount: null, unit: '', name: '' }
-
-  const raw = line.trim()
-  const m   = raw.match(UNIT_RE)
-
-  if (m) {
-    // rawNum can be a plain number ("2"), a simple fraction ("1/2"), or
-    // a MIXED number with a space ("1 1/2" meaning one-and-a-half).
-    // Stripping all whitespace before parsing (the previous approach)
-    // collapses "1 1/2" into "11/2", which divides to 5.5 instead of
-    // the correct 1.5 — silently multiplying the true quantity by
-    // roughly 3.7x for any mixed-number ingredient line. Parse whole
-    // and fractional parts SEPARATELY instead, so a genuine space
-    // between them means "add these together", not "delete the space
-    // and treat as one number".
-    const rawNum = m[1].trim()
-    const FRACS = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 0.333, '⅔': 0.667, '⅛': 0.125 }
-
-    let amount
-    const parts = rawNum.split(/\s+/).filter(Boolean) // e.g. "1 1/2" -> ["1", "1/2"]
-
-    const parsePart = (p) => {
-      for (const [f, v] of Object.entries(FRACS)) {
-        if (p.includes(f)) return v
-      }
-      if (p.includes('/')) {
-        const [num, den] = p.split('/').map(Number)
-        return den ? num / den : NaN
-      }
-      return parseFloat(p)
-    }
-
-    if (parts.length === 2) {
-      // Mixed number: "1 1/2" -> whole (1) + fraction (0.5) = 1.5
-      const whole = parsePart(parts[0])
-      const frac  = parsePart(parts[1])
-      amount = (isNaN(whole) ? 0 : whole) + (isNaN(frac) ? 0 : frac)
-    } else {
-      amount = parsePart(rawNum)
-    }
-
-    const unit = m[2].replace(/s$/, '').toLowerCase()
-    let name = raw.slice(m[0].length)
-    let prev
-    do { prev = name; name = name.replace(NOISE_PREFIX, '') } while (name !== prev)
-    return { amount: isNaN(amount) ? null : amount, unit, name: name.trim() || raw }
-  }
-
-  const numOnly = raw.match(/^([\d.]+)\s+(.+)/)
-  if (numOnly) {
-    return { amount: parseFloat(numOnly[1]) || null, unit: '', name: numOnly[2].trim() }
-  }
-
-  return { amount: null, unit: '', name: raw }
-}
-
-// ─── Instruction parser ───────────────────────────────────────────────────────
-
-function _parseInstructions(text) {
-  if (!text || text.trim().length < 50) return []
-
-  const clean = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
-
-  // Strategy 1: numbered steps  (1. ... or 1) ...)
-  const numbered = clean.match(/(?:^|\n)\s*\d+[.)]\s+[^\n]+/g)
-  if (numbered && numbered.length >= 2) {
-    return [{ steps: numbered.map((s, i) => ({
-      number: i + 1,
-      step:   s.replace(/^\s*\d+[.)]\s*/, '').trim(),
-      equipment: [],
-    })).filter(s => s.step.length > 15) }]
-  }
-
-  // Strategy 2: "STEP N" style headers (TheMealDB)
-  const stepHeader = clean.split(/\n\s*(?:STEP|Step)\s+\d+\s*\n/)
-  if (stepHeader.length >= 2) {
-    const steps = stepHeader
-      .map(s => s.trim())
-      .filter(s => s.length > 20)
-      .map((s, i) => ({ number: i + 1, step: s.replace(/\n+/g, ' '), equipment: [] }))
-    if (steps.length >= 2) return [{ steps }]
-  }
-
-  // Strategy 3: paragraph split on double newline
-  const paras = clean
-    .split(/\n\n+/)
-    .map(s => s.replace(/\n/g, ' ').trim())
-    .filter(s => s.length > 25)
-  if (paras.length >= 2) {
-    return [{ steps: paras.map((s, i) => ({ number: i + 1, step: s, equipment: [] })) }]
-  }
-
-  // Strategy 4: sentence split (last resort)
-  const sentences = clean.split(/\.\s+/)
-    .map(s => s.trim())
-    .filter(s => s.length > 25)
-  if (sentences.length >= 2) {
-    return [{ steps: sentences.map((s, i) => ({
-      number: i + 1,
-      step:   s.endsWith('.') ? s : s + '.',
-      equipment: [],
-    }))}]
-  }
-
-  // Fallback: entire text as one step
-  if (clean.length > 80) {
-    return [{ steps: [{ number: 1, step: clean.replace(/\n+/g, ' '), equipment: [] }] }]
-  }
-
-  return []
 }
 
 // ─── Sort (runs on transformed recipes, primary key = weighted match %) ───────

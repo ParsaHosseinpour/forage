@@ -4,6 +4,8 @@ import { parseBulkIngredients, detectCategory } from '../../src/lib/ingredientPa
 import { buildDeductionPlan } from '../../src/lib/cookUtils.js'
 import { expiryInfo, getExpiringItems } from '../../src/lib/expiry.js'
 import { normalizeIngredient } from '../../src/lib/ingredientNormalize.js'
+import { ingredientMatches, canonicalIngredientKey } from '../../src/lib/ingredientMatch.js'
+import { cleanRecipeTitle, parseIngredientLine } from '../../src/lib/recipeParsing.js'
 import { weightedMatchPct } from '../../src/lib/recipeUtils.js'
 import {
   PUBLIC_RECIPE_BASE_URL,
@@ -228,7 +230,7 @@ export function createToolHandlers({ supabase, user }) {
 
         let recipes = (data ?? [])
           .filter((row) => hasValidImage(row.image_url))
-          .map((row) => dbRowToRecipe(row, searchNames))
+          .map((row) => dbRowToRecipe(row, searchNames, { fridgeItems, pantryStaples }))
 
         if (max_time) {
           recipes = recipes.filter((r) => (r.readyInMinutes ?? 999) <= max_time)
@@ -265,13 +267,17 @@ export function createToolHandlers({ supabase, user }) {
         }
 
         const searchNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples]
-        const recipe = dbRowToRecipe(row, searchNames)
+        const recipe = dbRowToRecipe(row, searchNames, {
+          fridgeItems: kitchen.fridgeItems,
+          pantryStaples: kitchen.pantryStaples,
+        })
         const baseServings = recipe.servings || 4
         const targetServings = servings || baseServings
         const multiplier = targetServings / baseServings
 
         const have = recipe.usedIngredients.map((i) => scaleIngredient(i, multiplier))
         const missing = recipe.missedIngredients.map((i) => scaleIngredient(i, multiplier))
+        const shortIngredients = have.filter((i) => i.coverage_pct != null && i.coverage_pct < 100)
         const steps = recipe.analyzedInstructions?.[0]?.steps ?? []
 
         return okResult({
@@ -285,6 +291,7 @@ export function createToolHandlers({ supabase, user }) {
           base_servings: baseServings,
           match_pct: weightedMatchPct(recipe.usedIngredients, recipe.missedIngredients),
           have,
+          short_ingredients: shortIngredients,
           missing,
           instructions: steps,
           nutrition: recipe.nutrition,
@@ -312,7 +319,10 @@ export function createToolHandlers({ supabase, user }) {
         }
 
         const searchNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples]
-        const recipe = dbRowToRecipe(row, searchNames)
+        const recipe = dbRowToRecipe(row, searchNames, {
+          fridgeItems: kitchen.fridgeItems,
+          pantryStaples: kitchen.pantryStaples,
+        })
         const baseServings = recipe.servings || 4
         const targetServings = servings || baseServings
         const multiplier = targetServings / baseServings
@@ -324,9 +334,26 @@ export function createToolHandlers({ supabase, user }) {
         const plan = buildDeductionPlan(scaledIngredients, kitchen.fridgeItems, kitchen.pantryStaples)
         const deductions = []
         const skipped = []
+        const isStaple = (name) => kitchen.pantryStaples.some((s) => ingredientMatches(s, name))
+
+        for (const ing of scaledIngredients) {
+          if (!ing.name) continue
+          const matchedFridge = kitchen.fridgeItems.find((f) => ingredientMatches(f.name, ing.name))
+          if (isStaple(ing.name) || (matchedFridge && isStaple(matchedFridge.name))) {
+            skipped.push({
+              ingredient: ing.name,
+              reason: 'pantry_staple',
+            })
+          } else if (!matchedFridge) {
+            skipped.push({
+              ingredient: ing.name,
+              reason: 'not_in_fridge',
+            })
+          }
+        }
 
         for (const item of plan) {
-          if (item.willDelete) {
+          if (item.canCompute && item.willDelete) {
             if (!dry_run) {
               const { error: delErr } = await supabase
                 .from('fridge_items')
@@ -368,7 +395,7 @@ export function createToolHandlers({ supabase, user }) {
           } else {
             skipped.push({
               ingredient: item.fridgeItem.name,
-              reason: 'incompatible_or_missing_units',
+              reason: item.recipeQty?.amount == null ? 'non_numeric_quantity' : 'incompatible_or_missing_units',
               fridge_quantity: item.fridgeItem.quantity != null ? Number(item.fridgeItem.quantity) : null,
               fridge_unit: item.fridgeItem.unit || '',
               recipe_quantity: item.recipeQty,
@@ -457,21 +484,14 @@ export function createToolHandlers({ supabase, user }) {
         if (planRes.error) return errorResult(`Could not load meal plan: ${planRes.error.message}`)
         if (checksRes.error) return errorResult(`Could not load shopping checks: ${checksRes.error.message}`)
 
-        const fridgeNames = new Set(kitchen.fridgeItems.map((i) => i.name.toLowerCase().trim()))
-        const pantryNames = new Set(kitchen.pantryStaples.map((s) => s.toLowerCase().trim()))
-        const checkedSet = new Set((checksRes.data ?? []).map((c) => c.ingredient_name.toLowerCase().trim()))
+        const ownedNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples].filter(Boolean)
+        const checkedSet = new Set(
+          (checksRes.data ?? [])
+            .map((c) => canonicalIngredientKey(c.ingredient_name) || c.ingredient_name.toLowerCase().trim())
+            .filter(Boolean),
+        )
 
-        const isCovered = (name) => {
-          const n = (name || '').toLowerCase().trim()
-          if (!n) return false
-          for (const f of fridgeNames) {
-            if (f.includes(n) || n.includes(f)) return true
-          }
-          for (const p of pantryNames) {
-            if (p.includes(n) || n.includes(p)) return true
-          }
-          return false
-        }
+        const isCovered = (name) => Boolean(name) && ownedNames.some((owned) => ingredientMatches(owned, name))
 
         const needMap = new Map()
         const byRecipe = []
@@ -479,7 +499,7 @@ export function createToolHandlers({ supabase, user }) {
         const addGroup = (rows, isPlanned) => {
           for (const row of rows ?? []) {
             const recipe = row.recipe_json ?? row
-            const baseTitle = recipe.title ?? 'Unknown recipe'
+            const baseTitle = cleanRecipeTitle(recipe.title) || 'Unknown recipe'
             const label =
               isPlanned && row.week_start
                 ? `${baseTitle} (planned ${row.slot_type || 'meal'}, week of ${row.week_start})`
@@ -491,17 +511,18 @@ export function createToolHandlers({ supabase, user }) {
 
             const missingForRecipe = []
             for (const ing of rawIngs) {
-              const name = (ing.name || '').trim()
+              const parsed = parseIngredientLine(ing.original || ing.name || '')
+              const name = (parsed.name || ing.name || '').trim()
               if (!name || isCovered(name)) continue
-              const key = name.toLowerCase()
+              const key = canonicalIngredientKey(name) || name.toLowerCase()
               const checked = checkedSet.has(key)
               if (!include_checked && checked) continue
 
               missingForRecipe.push({
                 name,
                 original: ing.original || name,
-                amount: ing.amount ?? null,
-                unit: ing.unit || '',
+                amount: ing.amount ?? parsed.amount ?? null,
+                unit: ing.unit || parsed.unit || '',
                 checked,
               })
 
@@ -512,8 +533,8 @@ export function createToolHandlers({ supabase, user }) {
                 needMap.set(key, {
                   name,
                   original: ing.original || name,
-                  amount: ing.amount ?? null,
-                  unit: ing.unit || '',
+                  amount: ing.amount ?? parsed.amount ?? null,
+                  unit: ing.unit || parsed.unit || '',
                   checked,
                   recipes: [label],
                 })

@@ -565,3 +565,165 @@ describe('Forage MCP tool handlers', () => {
     expect(payload.by_recipe).toHaveLength(2)
   })
 })
+
+describe('Dec 25 bug-report regressions', () => {
+  const EMPANADAS_ROW = {
+    id: 45,
+    title: 'Empanadas',
+    cook_time: null,
+    servings: 4,
+    image_url: 'https://www.themealdb.com/images/media/meals/empanadas.jpg',
+    ingredient_lines: [
+      '500g All purpose flour',
+      '200g Butter',
+      '120ml Water',
+      '1 tsp Salt',
+      '500g Ground Beef',
+      '2 chopped Onion',
+      '4 Chopped Egg',
+      '100g Green Olives',
+      '1 teaspoon Cumin',
+      '1 teaspoon Paprika',
+      'To taste Salt',
+      'To taste Pepper',
+      '12 ounces (340g) Brown Lentils',
+      '12 ounces Carrots',
+    ],
+    instructions: [
+      'Make the Dough: Mix flour and salt in a large bowl. Add butter, using your fingers to blend into a crumbly texture. Gradually add water, mixing until a dough forms. Wrap and chill for 30 minutes.',
+      'Prepare the Filling: Cook onions in a pan until translucent. Add ground beef, cooking until browned. Stir in spices, then remove from heat. Once cooled, mix in eggs and olives.',
+      'Assemble: Roll out the dough and cut into circles. Place a spoonful of filling in each, fold over, and seal the edges.',
+      'Cook: Bake at 200°C (400°F) for 20-25 minutes, or until golden.',
+      'Pro Tips:',
+      '',
+      'For a flakier crust, incorporate a tablespoon of vinegar into the dough mixture.',
+    ].join('\r\n'),
+    tags: [],
+    quality_score: 2,
+  }
+
+  it('never deletes salt for "To taste Salt", skips staples consistently, and deducts eggs/flour/butter', async () => {
+    const supabase = createMockSupabase({
+      recipes: [EMPANADAS_ROW],
+      fridge: [
+        { id: 's1', user_id: USER.id, name: 'Salt', quantity: 50, unit: 'g', category: 'pantry' },
+        { id: 'o1', user_id: USER.id, name: 'Onion', quantity: 3, unit: '', category: 'produce' },
+        { id: 'e1', user_id: USER.id, name: 'Eggs', quantity: 6, unit: '', category: 'dairy' },
+        { id: 'fl1', user_id: USER.id, name: 'All-purpose flour', quantity: 1000, unit: 'g', category: 'grains' },
+        { id: 'b1', user_id: USER.id, name: 'Butter', quantity: 250, unit: 'g', category: 'dairy' },
+        { id: 'c1', user_id: USER.id, name: 'Cumin', quantity: 50, unit: 'g', category: 'pantry' },
+        { id: 'p1', user_id: USER.id, name: 'Paprika', quantity: 50, unit: 'g', category: 'pantry' },
+      ],
+      staples: ['salt', 'onion'],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+    const dry = JSON.parse((await tools.mark_cooked({ recipe_id: 45, dry_run: true })).content[0].text)
+
+    // Salt and Onion are staples: never deducted or deleted
+    expect(dry.deductions.some((d) => /salt|onion/i.test(d.ingredient))).toBe(false)
+    expect(dry.skipped.some((s) => s.ingredient === 'Salt' && s.reason === 'pantry_staple')).toBe(true)
+    expect(dry.skipped.some((s) => s.ingredient === 'Onion' && s.reason === 'pantry_staple')).toBe(true)
+
+    // Eggs, flour, butter ARE deducted accurately
+    expect(dry.deductions.find((d) => d.ingredient === 'Eggs')).toMatchObject({ deducted_quantity: 4, remaining_quantity: 2 })
+    expect(dry.deductions.find((d) => d.ingredient === 'All-purpose flour')).toMatchObject({ deducted_quantity: 500, remaining_quantity: 500 })
+    expect(dry.deductions.find((d) => d.ingredient === 'Butter')).toMatchObject({ deducted_quantity: 200, remaining_quantity: 50 })
+
+    // Cumin/Paprika (1 tsp vs 50 g) are safely skipped instead of wiped
+    expect(dry.skipped.find((s) => s.ingredient === 'Cumin')).toMatchObject({ reason: 'incompatible_or_missing_units' })
+    expect(dry.skipped.find((s) => s.ingredient === 'Paprika')).toMatchObject({ reason: 'incompatible_or_missing_units' })
+
+    // Even when salt is NOT a staple, "To taste Salt" never triggers deletion
+    const noStapleTools = createToolHandlers({
+      supabase: createMockSupabase({
+        recipes: [{ ...EMPANADAS_ROW, ingredient_lines: ['To taste Salt'] }],
+        fridge: [{ id: 's1', user_id: USER.id, name: 'Salt', quantity: 50, unit: 'g', category: 'pantry' }],
+        staples: [],
+      }),
+      user: USER,
+    })
+    const saltRes = JSON.parse((await noStapleTools.mark_cooked({ recipe_id: 45, dry_run: true })).content[0].text)
+    expect(saltRes.deductions).toHaveLength(0)
+    expect(saltRes.skipped[0]).toMatchObject({ ingredient: 'Salt', reason: 'non_numeric_quantity' })
+  })
+
+  it('strips quantity words, matches pepper/yeast/oil, splits labeled steps, and estimates chill+bake time', async () => {
+    const supabase = createMockSupabase({
+      recipes: [{
+        ...EMPANADAS_ROW,
+        ingredient_lines: [
+          ...EMPANADAS_ROW.ingredient_lines,
+          '1 packet Active Dry Yeast',
+          'Drizzle (for cooking) sunflower oil',
+        ],
+      }],
+      fridge: [
+        { id: 'beef', user_id: USER.id, name: 'Ground Beef', quantity: 100, unit: 'g', category: 'protein' },
+        { id: 'fl', user_id: USER.id, name: 'All-purpose flour', quantity: 500, unit: 'g', category: 'grains' },
+        { id: 'bu', user_id: USER.id, name: 'Butter', quantity: 200, unit: 'g', category: 'dairy' },
+        { id: 'eg', user_id: USER.id, name: 'Eggs', quantity: 4, unit: '', category: 'dairy' },
+        { id: 'on', user_id: USER.id, name: 'Yellow Onion', quantity: 2, unit: '', category: 'produce' },
+        { id: 'ol', user_id: USER.id, name: 'Green Olives', quantity: 100, unit: 'g', category: 'pantry' },
+        { id: 'ye', user_id: USER.id, name: 'Instant Yeast', quantity: 1, unit: 'packet', category: 'pantry' },
+        { id: 'oi', user_id: USER.id, name: 'Olive oil', quantity: 500, unit: 'ml', category: 'pantry' },
+      ],
+      staples: ['salt', 'black pepper', 'water', 'cumin', 'paprika'],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+    const detail = JSON.parse((await tools.get_recipe({ recipe_id: 45 })).content[0].text)
+
+    // No quantity words leaked into names
+    const allNames = [...detail.have, ...detail.missing].map((i) => i.name)
+    expect(allNames).toContain('Cumin')
+    expect(allNames).toContain('Pepper')
+    expect(allNames).toContain('Carrots')
+    expect(allNames).toContain('Brown Lentils')
+    expect(allNames.some((n) => /^(teaspoon|ounces|to taste|drizzle)\b/i.test(n))).toBe(false)
+
+    // Pepper, yeast, and oil are matched instead of falsely missing
+    const missingNames = detail.missing.map((i) => i.name)
+    expect(missingNames).not.toContain('Pepper')
+    expect(missingNames).not.toContain('Active Dry Yeast')
+    expect(missingNames).not.toContain('sunflower oil')
+
+    // Quantity-aware score penalizes 100 g / 500 g ground beef
+    expect(detail.match_pct).toBeLessThan(80)
+    expect(detail.short_ingredients.some((s) => /Ground Beef/i.test(s.name) && s.coverage_pct === 20)).toBe(true)
+
+    // Labeled steps split cleanly and stray "Pro Tips:" removed
+    expect(detail.instructions.length).toBeGreaterThanOrEqual(5)
+    expect(detail.instructions.some((s) => /^Pro Tips:?$/i.test(s.step))).toBe(false)
+    expect(detail.instructions.some((s) => s.step.startsWith('Tip:'))).toBe(true)
+
+    // Duration estimate accounts for 30 min chill + 20-25 min bake (+ 10 min buffer = 65)
+    expect(detail.ready_in_minutes).toBeGreaterThanOrEqual(60)
+  })
+
+  it('decodes &amp;, strips dangling "(Adopted", and deduplicates carrots on the shopping list', async () => {
+    const supabase = createMockSupabase({
+      fridge: [],
+      staples: ['black pepper', 'yeast', 'oil'],
+      saved: [
+        {
+          user_id: USER.id,
+          recipe_id: 1039,
+          recipe_json: {
+            id: 1039,
+            title: 'English Pub Beef &amp; Kidney Stew in Yorkshire Pudding (Adopted',
+            extendedIngredients: [
+              { name: 'ounces Carrots', original: '4 ounces Carrots', amount: null, unit: '' },
+              { name: 'Carrot', original: '2 Carrots', amount: 2, unit: '' },
+              { name: 'To taste Pepper', original: 'To taste Pepper', amount: null, unit: '' },
+            ],
+          },
+        },
+      ],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+    const list = JSON.parse((await tools.get_shopping_list({ weeks: 2 })).content[0].text)
+
+    expect(list.by_recipe[0].label).toBe('English Pub Beef & Kidney Stew in Yorkshire Pudding')
+    expect(list.items).toHaveLength(1)
+    expect(list.items[0].name).toBe('Carrots')
+  })
+})

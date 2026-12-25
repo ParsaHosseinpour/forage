@@ -53,3 +53,24 @@ describe('parseBulkIngredients', () => {
     expect(parseBulkIngredients('  \n ,, ')).toEqual([])
   })
 })
+
+describe('detectCategory and non-numeric measures', () => {
+  it('classifies chickpeas, spaghetti, spices, bell peppers, and frozen peas accurately', async () => {
+    const { detectCategory } = await import('./ingredientParser')
+    expect(detectCategory('Chickpeas')).toBe('pantry')
+    expect(detectCategory('Spaghetti')).toBe('grains')
+    expect(detectCategory('Penne rigate')).toBe('grains')
+    expect(detectCategory('Black pepper')).toBe('pantry')
+    expect(detectCategory('Red bell pepper')).toBe('produce')
+    expect(detectCategory('Green peas')).toBe('frozen')
+    expect(detectCategory('Cumin')).toBe('pantry')
+    expect(detectCategory('Coconut milk')).toBe('pantry')
+    expect(detectCategory('Peanut butter')).toBe('pantry')
+    expect(detectCategory('Green beans')).toBe('produce')
+  })
+
+  it('strips leading "To taste" and "Drizzle" from names', () => {
+    expect(parseIngredient('To taste pepper')).toMatchObject({ name: 'Pepper', quantity: null, unit: 'to taste' })
+    expect(parseIngredient('Drizzle olive oil')).toMatchObject({ name: 'Olive oil', quantity: null, unit: 'drizzle' })
+  })
+})

@@ -22,6 +22,17 @@ describe('planAdd: merging into what you already have', () => {
     expect(planAdd({ name: 'MILK', quantity: 1, unit: 'L' }, fridge))
       .toEqual({ kind: 'merge', id: 'c', patch: { quantity: 2, unit: 'L' } })
   })
+
+  it('merges Onion with Yellow Onion and Garlic with Garlic Clove', () => {
+    const pantry = [
+      { id: 'o1', name: 'Onion', quantity: 2, unit: '' },
+      { id: 'g1', name: 'Garlic', quantity: 3, unit: 'clove' },
+    ]
+    expect(planAdd({ name: 'Yellow Onion', quantity: 1, unit: '' }, pantry))
+      .toEqual({ kind: 'merge', id: 'o1', patch: { quantity: 3, unit: '' } })
+    expect(planAdd({ name: 'Garlic Clove', quantity: 2, unit: 'clove' }, pantry))
+      .toEqual({ kind: 'merge', id: 'g1', patch: { quantity: 5, unit: 'clove' } })
+  })
 })
 
 describe('planAdd: inserting a new row', () => {

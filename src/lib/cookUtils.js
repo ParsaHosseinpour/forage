@@ -1,3 +1,6 @@
+import { parseIngredientLine, NON_NUMERIC_UNITS } from './recipeParsing.js'
+import { ingredientMatches } from './ingredientMatch.js'
+
 /**
  * Forage — Cook It deduction utilities.
  *
@@ -156,7 +159,7 @@ function lookupTypicalVolume(ingName) {
  *   { value: number, isEstimated: true  }  — estimated via typical weight/volume
  *   null                                   — genuinely incompatible, no estimate
  */
-function convertUnits(amount, recipeUnit, fridgeUnit, ingName) {
+export function convertUnits(amount, recipeUnit, fridgeUnit, ingName) {
   const ru = (recipeUnit || '').toLowerCase().trim()
   const fu = (fridgeUnit || '').toLowerCase().trim()
   const exact = (v) => ({ value: v, isEstimated: false })
@@ -206,31 +209,90 @@ function convertUnits(amount, recipeUnit, fridgeUnit, ingName) {
 // ── Ingredient qty extraction ─────────────────────────────────────────────────
 
 export function extractIngredientQty(ing) {
+  if (!ing) return { amount: null, unit: '', name: '' }
+
+  // Even when amount is provided, re-parse `original`/`name` if unit is empty
+  // and the text carries a leading unit or "to taste" qualifier (older snapshots).
   if (ing.amount !== undefined && ing.amount !== null) {
+    const parsedName = parseIngredientLine(ing.name || ing.original || '')
+    const unit = (ing.unit || parsedName.unit || '').toLowerCase().trim()
     return {
       amount: Number(ing.amount) || null,
-      unit:   (ing.unit || '').toLowerCase().trim(),
-      name:   ing.name || '',
+      unit,
+      name: parsedName.name || ing.name || '',
     }
   }
 
-  const original = (ing.original || ing.name || '').trim()
-  const match = original.match(
-    /^([\d½¼¾⅓⅔⅛./\s]+)\s*(kg|g|ml|l|L|oz|lb|cup|tbsp|tsp|piece|pieces|bunch|clove|cloves|slice|slices|can|cans|handful|pinch)?\s+(.+)/i
-  )
-  if (match) {
-    const rawNum = match[1].trim().replace(/\s/g, '')
-    const num    = rawNum.includes('/')
-      ? rawNum.split('/').reduce((a, b) => Number(a) / Number(b))
-      : parseFloat(rawNum)
-    return {
-      amount: isNaN(num) ? null : num,
-      unit:   (match[2] || '').toLowerCase().trim(),
-      name:   match[3].trim(),
+  const parsed = parseIngredientLine(ing.original || ing.name || '')
+  return {
+    amount: parsed.amount,
+    unit: (parsed.unit || '').toLowerCase().trim(),
+    name: parsed.name || ing.name || ing.original || '',
+  }
+}
+
+// ── Quantity coverage helper (used by weighted match %) ───────────────────────
+
+/**
+ * Estimate how much of a recipe ingredient the user's fridge covers (0..1).
+ * Returns { coverage: 1 } when the ingredient is a staple, has no numeric
+ * quantity on either side, or has incompatible units.
+ */
+export function computeIngredientCoverage(ing, fridgeItems = [], pantryStaples = []) {
+  const { amount: recipeAmount, unit: recipeUnit, name: ingName } = extractIngredientQty(ing)
+  if (!ingName) return { coverage: 1, haveQty: null, neededQty: null, unit: '' }
+
+  if (pantryStaples.some(s => ingredientMatches(s, ingName))) {
+    return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
+  }
+
+  const matching = fridgeItems.filter(f => ingredientMatches(f.name, ingName))
+  if (matching.length === 0) {
+    return { coverage: 0, haveQty: 0, neededQty: recipeAmount, unit: recipeUnit }
+  }
+
+  if (recipeAmount === null || NON_NUMERIC_UNITS.has(recipeUnit)) {
+    return { coverage: 1, haveQty: null, neededQty: null, unit: recipeUnit }
+  }
+
+  // Sum compatible quantities across matching fridge rows in the first row's unit.
+  let totalHave = 0
+  let requiredInUnit = null
+  let refUnit = ''
+  let comparableFound = false
+
+  for (const row of matching) {
+    if (row.quantity == null) {
+      return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
+    }
+    const rowQty = Number(row.quantity)
+    const rowUnit = (row.unit || '').toLowerCase().trim()
+    if (!Number.isFinite(rowQty)) continue
+
+    if (!comparableFound) {
+      const conv = convertUnits(recipeAmount, recipeUnit, rowUnit, ingName)
+      if (!conv || conv.value <= 0) continue
+      comparableFound = true
+      refUnit = rowUnit
+      requiredInUnit = conv.value
+      totalHave += rowQty
+    } else {
+      const convRow = convertUnits(rowQty, rowUnit, refUnit, ingName)
+      if (convRow) totalHave += convRow.value
     }
   }
 
-  return { amount: null, unit: '', name: original }
+  if (!comparableFound || requiredInUnit === null || requiredInUnit <= 0) {
+    return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
+  }
+
+  const coverage = Math.min(1, Math.max(0, totalHave / requiredInUnit))
+  return {
+    coverage: parseFloat(coverage.toFixed(3)),
+    haveQty: parseFloat(totalHave.toFixed(2)),
+    neededQty: parseFloat(requiredInUnit.toFixed(2)),
+    unit: refUnit,
+  }
 }
 
 // ── Deduction plan ────────────────────────────────────────────────────────────
@@ -243,59 +305,105 @@ export function extractIngredientQty(ing) {
  *   recipeQty    — { amount, unit } as stated in the recipe
  *   deductedQty  — amount to remove, expressed in the fridge's unit
  *   remaining    — fridgeQty - deductedQty
- *   willDelete   — true if remaining ≤ 0
+ *   willDelete   — true ONLY if canCompute && remaining ≤ 0
  *   canCompute   — true if deductedQty is a real number
  *   isEstimated  — true if the deduction used a typical weight/volume estimate
  *   typicalNote  — human-readable explanation of the estimate (e.g. "~200g/piece")
  */
 export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples = []) {
-  const stapleSet = new Set(pantryStaples.map(s => s.toLowerCase()))
+  const isStaple = (name) => pantryStaples.some(s => ingredientMatches(s, name))
   const plan = []
+  const indexByFridgeId = new Map()
 
   for (const ing of recipeIngredients) {
     const { amount: recipeAmount, unit: recipeUnit, name: ingName } = extractIngredientQty(ing)
     if (!ingName) continue
-    if (stapleSet.has(ingName.toLowerCase())) continue
+    if (isStaple(ingName)) continue
 
-    // Fuzzy name match against fridge
-    const fridgeItem = fridgeItems.find(f => {
-      const fn = f.name.toLowerCase()
-      const rn = ingName.toLowerCase()
-      return fn.includes(rn) || rn.includes(fn)
-    })
+    // Normalized word-boundary + synonym match against fridge
+    const fridgeItem = fridgeItems.find(f => ingredientMatches(f.name, ingName))
     if (!fridgeItem) continue
+    // If the matched fridge item itself is marked as a pantry staple, leave it alone
+    if (isStaple(fridgeItem.name)) continue
 
-    const fridgeQty  = fridgeItem.quantity != null ? Number(fridgeItem.quantity) : null
-    const fridgeUnit = (fridgeItem.unit || '').toLowerCase().trim()
+    const fridgeQty      = fridgeItem.quantity != null ? Number(fridgeItem.quantity) : null
+    const fridgeUnit     = (fridgeItem.unit || '').toLowerCase().trim()
     const recipeUnitNorm = (recipeUnit || '').toLowerCase().trim()
 
-    // No numeric quantity on either side
-    if (fridgeQty === null || recipeAmount === null) {
-      plan.push({
-        fridgeItem,
-        recipeQty:   { amount: recipeAmount, unit: recipeUnit },
-        deductedQty: null, remaining: null,
-        willDelete: true, canCompute: false, isEstimated: false,
-        typicalNote: null,
-      })
+    // Non-numeric recipe measure ("To taste", "Pinch", etc.) or missing qty:
+    // NEVER auto-delete the user's fridge row.
+    if (fridgeQty === null || recipeAmount === null || NON_NUMERIC_UNITS.has(recipeUnitNorm)) {
+      if (!indexByFridgeId.has(fridgeItem.id)) {
+        indexByFridgeId.set(fridgeItem.id, plan.length)
+        plan.push({
+          fridgeItem,
+          recipeQty:   { amount: recipeAmount, unit: recipeUnit },
+          deductedQty: null,
+          remaining:   null,
+          willDelete:  false,
+          canCompute:  false,
+          isEstimated: false,
+          typicalNote: null,
+        })
+      }
       continue
     }
 
     const result = convertUnits(recipeAmount, recipeUnitNorm, fridgeUnit, ingName)
 
     if (result === null) {
-      // Genuinely unresolvable — show in modal, user can edit or skip
-      plan.push({
-        fridgeItem,
-        recipeQty:   { amount: recipeAmount, unit: recipeUnit },
-        deductedQty: null, remaining: null,
-        willDelete: false, canCompute: false, isEstimated: false,
-        typicalNote: null,
-      })
+      if (!indexByFridgeId.has(fridgeItem.id)) {
+        indexByFridgeId.set(fridgeItem.id, plan.length)
+        plan.push({
+          fridgeItem,
+          recipeQty:   { amount: recipeAmount, unit: recipeUnit },
+          deductedQty: null,
+          remaining:   null,
+          willDelete:  false,
+          canCompute:  false,
+          isEstimated: false,
+          typicalNote: null,
+        })
+      }
       continue
     }
 
     const { value: deductedQty, isEstimated } = result
+
+    // If an earlier line already targeted this fridge row, accumulate deductions
+    if (indexByFridgeId.has(fridgeItem.id)) {
+      const existing = plan[indexByFridgeId.get(fridgeItem.id)]
+      if (existing.canCompute) {
+        const nextDeducted = existing.deductedQty + deductedQty
+        const nextRemaining = fridgeQty - nextDeducted
+        existing.deductedQty = parseFloat(nextDeducted.toFixed(4))
+        existing.remaining   = parseFloat(nextRemaining.toFixed(4))
+        existing.willDelete  = nextRemaining <= 0
+        existing.isEstimated = existing.isEstimated || isEstimated
+        continue
+      }
+      // Replace an earlier non-computable entry (e.g. "to taste Salt") with the real qty
+      const remaining = fridgeQty - deductedQty
+      let typicalNote = null
+      if (isEstimated) {
+        const gpp = lookupTypicalWeight(ingName)
+        const mpp = lookupTypicalVolume(ingName)
+        if (gpp != null) typicalNote = `~${gpp}g per piece`
+        else if (mpp != null) typicalNote = `~${mpp}ml per unit`
+      }
+      plan[indexByFridgeId.get(fridgeItem.id)] = {
+        fridgeItem,
+        recipeQty:   { amount: recipeAmount, unit: recipeUnit },
+        deductedQty: parseFloat(deductedQty.toFixed(4)),
+        remaining:   parseFloat(remaining.toFixed(4)),
+        willDelete:  remaining <= 0,
+        canCompute:  true,
+        isEstimated,
+        typicalNote,
+      }
+      continue
+    }
+
     const remaining = fridgeQty - deductedQty
 
     // Build a human note for estimates
@@ -307,6 +415,7 @@ export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples
       else if (mpp != null) typicalNote = `~${mpp}ml per unit`
     }
 
+    indexByFridgeId.set(fridgeItem.id, plan.length)
     plan.push({
       fridgeItem,
       recipeQty:   { amount: recipeAmount, unit: recipeUnit },

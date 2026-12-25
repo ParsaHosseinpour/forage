@@ -464,8 +464,8 @@ export default function SchedulePage({ user }) {
     setCooking(slot.id)
     try {
       for (const item of plan) {
-        if (item.willDelete)      await fridgeRemove(item.fridgeItem.id)
-        else if (item.canCompute) await fridgeUpdate(item.fridgeItem.id, {
+        if (item.canCompute && item.willDelete) await fridgeRemove(item.fridgeItem.id)
+        else if (item.canCompute)               await fridgeUpdate(item.fridgeItem.id, {
           quantity: Math.round(item.remaining * 100) / 100,
         })
       }

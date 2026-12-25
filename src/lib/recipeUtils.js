@@ -122,7 +122,11 @@ export function weightedMatchPct(usedIngredients = [], missedIngredients = []) {
     totalWeight += TIER_WEIGHT[classifyTier(ing.name || ing.original)]
   }
   for (const ing of used) {
-    usedWeight += TIER_WEIGHT[classifyTier(ing.name || ing.original)]
+    const rawCov = ing._coverage
+    const cov = typeof rawCov === 'number' && Number.isFinite(rawCov)
+      ? Math.min(1, Math.max(0, rawCov))
+      : 1
+    usedWeight += TIER_WEIGHT[classifyTier(ing.name || ing.original)] * cov
   }
 
   if (totalWeight === 0) return 100

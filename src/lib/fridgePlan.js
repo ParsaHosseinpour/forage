@@ -1,5 +1,6 @@
 import { sanitiseUnit, mergeQuantity, toBaseUnit } from './unitNorm.js'
 import { earlierExpiryDate } from './expiry.js'
+import { canonicalIngredientKey } from './ingredientMatch.js'
 
 /**
  * Decide what adding an ingredient should do, without touching the network:
@@ -25,7 +26,11 @@ export function planAdd({ name, quantity, unit, category, expires_on }, items) {
     storeUnit = baseUnit
   }
 
-  const existing = items.find(i => i.name.toLowerCase() === cleanName.toLowerCase())
+  const lowerName = cleanName.toLowerCase()
+  const incomingKey = canonicalIngredientKey(cleanName)
+  const existing =
+    items.find(i => i.name.toLowerCase() === lowerName) ||
+    (incomingKey ? items.find(i => canonicalIngredientKey(i.name) === incomingKey) : undefined)
   if (existing && storeQty !== null) {
     const merged = mergeQuantity(
       { quantity: existing.quantity, unit: existing.unit || '' },

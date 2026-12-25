@@ -86,23 +86,31 @@ export function parseIngredient(raw) {
   let quantity = null
   let unit = ''
 
-  // Strip leading "a pinch of" / "a handful of"
-  s = s.replace(/^a\s+/i, '')
+  // Strip leading non-numeric taste/pour phrases ("To taste pepper", "Drizzle olive oil")
+  const tasteMatch = s.match(/^(to\s+taste|as\s+needed|a\s+pinch\s+of|splash|drizzle)\s+/i)
+  if (tasteMatch) {
+    const phrase = tasteMatch[1].toLowerCase().replace(/\s+/g, ' ')
+    unit = phrase.includes('pinch') ? 'pinch' : phrase
+    s = s.slice(tasteMatch[0].length).trim()
+  } else {
+    // Strip leading "a pinch of" / "a handful of"
+    s = s.replace(/^a\s+/i, '')
 
-  // Extract leading number (incl. decimals)
-  const numMatch = s.match(/^([\d.]+)\s*/)
-  if (numMatch) {
-    quantity = parseFloat(numMatch[1])
-    s = s.slice(numMatch[0].length).trim()
-  }
+    // Extract leading number (incl. decimals)
+    const numMatch = s.match(/^([\d.]+)\s*/)
+    if (numMatch) {
+      quantity = parseFloat(numMatch[1])
+      s = s.slice(numMatch[0].length).trim()
+    }
 
-  // Extract unit from the start of what's left
-  const lc = s.toLowerCase()
-  for (const key of UNIT_KEYS) {
-    if (lc.startsWith(key) && (lc.length === key.length || /[\s,.]/.test(lc[key.length]))) {
-      unit = UNIT_MAP[key]
-      s = s.slice(key.length).trim()
-      break
+    // Extract unit from the start of what's left
+    const lc = s.toLowerCase()
+    for (const key of UNIT_KEYS) {
+      if (lc.startsWith(key) && (lc.length === key.length || /[\s,.]/.test(lc[key.length]))) {
+        unit = UNIT_MAP[key]
+        s = s.slice(key.length).trim()
+        break
+      }
     }
   }
 
@@ -138,22 +146,45 @@ export function parseBulkIngredients(text) {
  * Returns one of the CATEGORIES values.
  */
 export function detectCategory(name) {
-  const n = name.toLowerCase()
+  const n = String(name || '').toLowerCase().replace(/[-‐‑–—]+/g, ' ').trim()
 
-  if (/chicken|beef|pork|lamb|turkey|salmon|tuna|shrimp|prawn|bacon|ham|sausage|mince|steak|fillet|duck|veal|cod|tofu|tempeh/.test(n))
-    return 'protein'
-
-  if (/milk|cheese|butter|cream|yogurt|yoghurt|egg|parmesan|mozzarella|feta|cheddar|ricotta/.test(n))
-    return 'dairy'
-
-  if (/pasta|rice|bread|flour|oat|noodle|quinoa|couscous|tortilla|cracker|cereal|barley|bulgur|rye/.test(n))
-    return 'grains'
-
-  if (/frozen|ice cream|peas/.test(n))
-    return 'frozen'
-
-  if (/salt|pepper|oil|vinegar|soy|sauce|spice|herb|sugar|honey|syrup|stock|broth|extract|baking|yeast|mustard|ketchup|mayo|paste|powder|seasoning/.test(n))
+  // Non-dairy plant milks / nut butters and canned/dry legumes go to pantry
+  // before dairy/frozen regexes run (prevents "chickpeas" matching "peas").
+  if (/\b(peanut butter|almond butter|cashew butter|coconut milk|coconut cream|almond milk|oat milk|soy milk|rice milk|chickpeas?|lentils?|split peas?|black eyed peas?|black beans?|kidney beans?|cannellini|pinto beans?|navy beans?|beans?)\b/.test(n)
+    && !/\b(green beans?|french beans?|runner beans?|string beans?)\b/.test(n)) {
     return 'pantry'
+  }
+
+  if (/\b(chicken|beef|pork|lamb|turkey|salmon|tuna|shrimp|prawns?|bacon|ham|sausages?|mince|steak|fillets?|duck|veal|cod|tofu|tempeh|seitan|tilapia|trout|halibut|crab|lobster|clams?|mussels?|scallops?|chorizo|pancetta|salami|prosciutto|squid|octopus)\b/.test(n)) {
+    return 'protein'
+  }
+
+  if (/\b(milk|cheese|butter|cream|yogurt|yoghurt|eggs?|parmesan|mozzarella|feta|cheddar|ricotta|paneer|halloumi|ghee|kefir|buttermilk|mascarpone|brie|gruyere|gouda|monterey jack)\b/.test(n)
+    && !/\b(ice cream|butterhead)\b/.test(n)) {
+    return 'dairy'
+  }
+
+  if (/\b(pasta|spaghetti|linguine|fettuccine|penne|rigatoni|macaroni|lasagna|lasagne|orzo|gnocchi|tagliatelle|fusilli|farfalle|ramen|udon|soba|vermicelli|rice|bread|baguette|sourdough|ciabatta|pita|naan|bagel|brioche|roti|chapati|flour|oats?|noodles?|quinoa|couscous|tortillas?|crackers?|cereal|barley|bulgur|rye|farro|polenta|semolina|cornmeal|breadcrumbs?|breadcrumb|panko)\b/.test(n)) {
+    return 'grains'
+  }
+
+  if (/\b(bell peppers?|red peppers?|green peppers?|yellow peppers?|orange peppers?|sweet peppers?|jalapenos?|serrano|poblano|green beans?|french beans?|runner beans?)\b/.test(n)
+    && !/\b(flakes?|powder|paste|sauce)\b/.test(n)) {
+    return 'produce'
+  }
+
+  if (/\b(salt|black pepper|white pepper|ground pepper|peppercorns?|cayenne|paprika|cumin|turmeric|cinnamon|oregano|thyme|rosemary|curry|coriander|cardamom|saffron|sumac|nutmeg|allspice|star anise|fennel seeds?|sesame seeds?|oil|vinegar|soy|tamari|worcestershire|sauce|spices?|sugar|honey|syrup|stock|broth|extract|baking|yeast|cornstarch|cornflour|cocoa|chocolate|mustard|ketchup|mayo|mayonnaise|paste|powder|seasoning|olives?|capers?|tahini|miso|canned|tinned|lard|bay lea(?:f|ves)|red pepper flakes?|pepper flakes?)\b/.test(n)) {
+    return 'pantry'
+  }
+
+  // Bare "pepper" (not bell/red/green/etc.) is the pantry spice.
+  if (/\bpepper\b/.test(n)) {
+    return 'pantry'
+  }
+
+  if (/\b(frozen|ice cream|gelato|sorbet|popsicles?|peas|garden peas|green peas|petit pois)\b/.test(n)) {
+    return 'frozen'
+  }
 
   return 'produce'
 }

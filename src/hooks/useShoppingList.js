@@ -6,6 +6,8 @@ import {
   uncheckShoppingItem,
   clearShoppingChecks,
 } from '../lib/supabase'
+import { ingredientMatches, canonicalIngredientKey } from '../lib/ingredientMatch'
+import { cleanRecipeTitle, parseIngredientLine } from '../lib/recipeParsing'
 
 /**
  * Shopping list derived from ALL saved recipe + scheduled recipe ingredients.
@@ -29,26 +31,15 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
     return () => { cancelled = true }
   }, [userId])
 
-  // Normalised fridge name set (actual fridge rows)
-  const fridgeNameSet = useMemo(
-    () => new Set(fridgeItems.map(i => i.name.toLowerCase().trim())),
-    [fridgeItems]
-  )
-
-  // BUG 3: Normalised pantry staple set — these are always treated as "have it"
-  const pantrySet = useMemo(
-    () => new Set(pantryStaples.map(s => s.toLowerCase().trim())),
-    [pantryStaples]
+  const knownNames = useMemo(
+    () => [...fridgeItems.map(i => i.name), ...pantryStaples].filter(Boolean),
+    [fridgeItems, pantryStaples],
   )
 
   const inFridge = useCallback((ingName) => {
-    const n = (ingName || '').toLowerCase().trim()
-    // Match fridge items
-    const matchesFridge = [...fridgeNameSet].some(f => f.includes(n) || n.includes(f))
-    if (matchesFridge) return true
-    // BUG 3: Match pantry staples
-    return [...pantrySet].some(p => p.includes(n) || n.includes(p))
-  }, [fridgeNameSet, pantrySet])
+    if (!ingName) return false
+    return knownNames.some(owned => ingredientMatches(owned, ingName))
+  }, [knownNames])
 
   /**
    * byRecipe: all ingredients grouped by recipe title.
@@ -61,7 +52,7 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
     const processRecipes = (recipes, planned = false) => {
       for (const row of recipes) {
         const recipe = row.recipe_json ?? row
-        const base   = recipe.title ?? 'Unknown recipe'
+        const base   = cleanRecipeTitle(recipe.title) || 'Unknown recipe'
         // A planned meal says when it is planned, so the same recipe on two
         // days (or two weeks) stays two entries instead of collapsing into one.
         const title  = planned && row.week_start != null
@@ -72,14 +63,18 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
           : recipe.missedIngredients ?? []
 
         const entries = allIngs
-          .map(ing => ({
-            name:      (ing.name || '').trim(),
-            original:  ing.original || ing.name || '',
-            amount:    ing.amount ?? null,
-            unit:      ing.unit   ?? '',
-            _inFridge: inFridge(ing.name || ''),
-            _recipeId: recipe.id,
-          }))
+          .map(ing => {
+            const parsed = parseIngredientLine(ing.original || ing.name || '')
+            const cleanName = (parsed.name || ing.name || '').trim()
+            return {
+              name:      cleanName,
+              original:  ing.original || cleanName || '',
+              amount:    ing.amount ?? parsed.amount ?? null,
+              unit:      ing.unit || parsed.unit || '',
+              _inFridge: inFridge(cleanName),
+              _recipeId: recipe.id,
+            }
+          })
           .filter(e => e.name)
 
         if (entries.length > 0) map.set(title, entries)
@@ -97,10 +92,11 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
     const haveMap = new Map()
     for (const [recipeName, ings] of byRecipe) {
       for (const ing of ings) {
-        const key    = ing.name.toLowerCase()
+        const key    = canonicalIngredientKey(ing.name) || ing.name.toLowerCase()
         const target = ing._inFridge ? haveMap : needMap
         if (target.has(key)) {
-          target.get(key).recipes.push(recipeName)
+          const existing = target.get(key)
+          if (!existing.recipes.includes(recipeName)) existing.recipes.push(recipeName)
         } else {
           target.set(key, { ...ing, recipes: [recipeName] })
         }
