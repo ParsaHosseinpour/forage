@@ -11,16 +11,23 @@ export default function IngredientSheet({ item, onClose, onSave, onRemove }) {
   const [name, setName]         = useState(item.name)
   const [quantity, setQuantity] = useState(item.quantity ?? '')
   const [unit, setUnit]         = useState(item.unit ?? '')
-  const [category, setCategory] = useState(item.category ?? 'other')
-  const [saving, setSaving]     = useState(false)
-  const [error, setError]       = useState('')
+  const [category, setCategory]   = useState(item.category ?? 'other')
+  const [expiresOn, setExpiresOn] = useState(item.expires_on ?? '')
+  const [saving, setSaving]       = useState(false)
+  const [error, setError]         = useState('')
 
   const save = async (e) => {
     e?.preventDefault()
     if (!name.trim()) { setError('Give the ingredient a name.'); return }
     setSaving(true); setError('')
     try {
-      await onSave(item.id, { name: name.trim(), quantity: quantity === '' ? null : quantity, unit: unit || null, category })
+      await onSave(item.id, {
+        name: name.trim(),
+        quantity: quantity === '' ? null : quantity,
+        unit: unit || null,
+        category,
+        expires_on: expiresOn || null,
+      })
       onClose()
     } catch {
       setError('Could not save. Please try again.')
@@ -70,11 +77,29 @@ export default function IngredientSheet({ item, onClose, onSave, onRemove }) {
             </div>
           </div>
 
-          <div>
-            <Label htmlFor="sheet-cat">Category</Label>
-            <Select id="sheet-cat" value={category} onChange={e => setCategory(e.target.value)}>
-              {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-            </Select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="sheet-cat">Category</Label>
+              <Select id="sheet-cat" value={category} onChange={e => setCategory(e.target.value)}>
+                {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </Select>
+            </div>
+            <div>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="sheet-expiry">Use by (optional)</Label>
+                {expiresOn && (
+                  <button
+                    type="button"
+                    onClick={() => setExpiresOn('')}
+                    className="text-xs font-semibold mb-1.5 hover:underline"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <Input id="sheet-expiry" type="date" value={expiresOn} onChange={e => setExpiresOn(e.target.value)} />
+            </div>
           </div>
         </div>
 

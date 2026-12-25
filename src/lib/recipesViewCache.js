@@ -29,6 +29,9 @@ export function filtersCacheKey(filters = {}) {
     diet:    String(filters.diet ?? '').trim().toLowerCase(),
     maxTime: String(filters.maxTime ?? '').trim(),
     sort:    String(filters.sort ?? 'popularity'),
+    query:   String(filters.query ?? '').trim().toLowerCase(),
+    cuisine: String(filters.cuisine ?? '').trim().toLowerCase(),
+    useSoon: Boolean(filters.useSoon),
   })
 }
 

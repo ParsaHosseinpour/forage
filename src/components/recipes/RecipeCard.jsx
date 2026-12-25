@@ -76,7 +76,7 @@ export function RecipeCardSkeleton() {
  * the ingredient meter underneath. The photo and the title are separate
  * buttons so the save button is never nested inside another button.
  */
-export default function RecipeCard({ recipe, onClick, isSaved = false, onSave, priority = false }) {
+export default function RecipeCard({ recipe, onClick, isSaved = false, onSave, priority = false, expiringMatch = '' }) {
   const used   = recipe.usedIngredientCount   ?? recipe.usedIngredients?.length   ?? 0
   const missed = recipe.missedIngredientCount ?? recipe.missedIngredients?.length ?? 0
   const open   = () => onClick(recipe)
@@ -104,9 +104,15 @@ export default function RecipeCard({ recipe, onClick, isSaved = false, onSave, p
           </div>
         </button>
 
-        {recipe.diets?.length > 0 && (
+        {(recipe.diets?.length > 0 || expiringMatch) && (
           <div className="absolute bottom-2 left-2 flex flex-wrap gap-1 pointer-events-none">
-            {recipe.diets.slice(0, 2).map(d => (
+            {expiringMatch && (
+              <span className="text-xs px-2.5 py-0.5 rounded-full font-bold"
+                    style={{ background: 'var(--carrot-tint)', color: 'var(--carrot)', border: '1.5px solid var(--ink)' }}>
+                Use {expiringMatch}
+              </span>
+            )}
+            {recipe.diets?.slice(0, expiringMatch ? 1 : 2).map(d => (
               <span key={d} className="text-xs px-2.5 py-0.5 rounded-full font-bold capitalize"
                     style={{ background: 'var(--saffron)', color: 'var(--ink)', border: '1.5px solid var(--ink)' }}>
                 {d}

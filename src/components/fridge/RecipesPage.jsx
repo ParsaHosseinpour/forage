@@ -8,7 +8,8 @@ import { useCookHistory } from '../../hooks/useCookHistory'
 import { useMealPlan, weekPhrase } from '../../hooks/useMealPlan'
 import { useToast } from '../ui/toastContext'
 import { findRecipes, RECIPE_PAGE_SIZE } from '../../lib/recipeEngine'
-import { sortRecipes } from '../../lib/recipeDb'
+import { sortRecipes, ingredientMatches } from '../../lib/recipeDb'
+import { getExpiringItems } from '../../lib/expiry'
 import {
   ingredientCacheKey,
   filtersCacheKey,
@@ -33,7 +34,7 @@ import PageHeader from '../layout/PageHeader'
 // default so the initial view's order always agrees with the % shown on
 // each card. The other three named modes remain available and distinct
 // for anyone who explicitly wants "fewest missing" or "most matching" etc.
-const DEFAULT_FILTERS = { diet: '', maxTime: '', sort: 'popularity' }
+const DEFAULT_FILTERS = { diet: '', maxTime: '', sort: 'popularity', query: '', cuisine: '', useSoon: false }
 
 const SERVING_OPTIONS = [
   { label: '1 Person',    value: 1 },
@@ -97,14 +98,35 @@ export default function RecipesPage({ user }) {
   const [initialDone, setInitialDone]     = useState(() => Boolean(initialCache))
   const [error, setError]                 = useState('')
   const [selected, setSelected]           = useState(() => location.state?.cookAgain ?? null)
-  const [filters, setFilters]             = useState(() => initialCache?.filters ?? startFilters)
+  const [filters, setFilters]             = useState(() => ({ ...DEFAULT_FILTERS, ...(initialCache?.filters ?? startFilters) }))
+  const [searchInput, setSearchInput]     = useState(() => initialCache?.filters?.query ?? '')
   // BUG 2: global serving override — null = use recipe's own default
   const [globalServings, setGlobalServings] = useState(() => (initialCache ? initialCache.globalServings : prefs.defaultServings))
 
   const fridgeNames          = items.map(i => i.name)
+  const expiringItems        = getExpiringItems(items)
+  const expiringNames        = expiringItems.map(i => i.name)
   const allIngredients       = [...new Set([...fridgeNames, ...staples])]
   const currentIngredientKey = ingredientCacheKey(allIngredients)
-  const showLoading          = loading || (!selected && !initialDone && !fridgeLoading && !pantryLoading && allIngredients.length >= 1)
+  const hasBrowseFilter      = Boolean(filters.query?.trim() || filters.cuisine)
+  const showLoading          = loading || (!selected && !initialDone && !fridgeLoading && !pantryLoading && (allIngredients.length >= 1 || hasBrowseFilter))
+
+  const matchExpiringName = (recipe) => {
+    if (expiringNames.length === 0) return ''
+    const ings = recipe.usedIngredients?.length
+      ? recipe.usedIngredients
+      : recipe.extendedIngredients ?? []
+    for (const exp of expiringNames) {
+      if (ings.some(ing => ingredientMatches(exp, ing.name || ''))) {
+        return exp
+      }
+    }
+    return ''
+  }
+
+  const displayedRecipes = filters.useSoon && expiringNames.length > 0
+    ? recipes.filter(r => Boolean(matchExpiringName(r)))
+    : recipes
 
   // Chips: fridge items first, then pantry staples. Past a few extra, collapse.
   const CHIP_LIMIT = 8
@@ -215,7 +237,8 @@ export default function RecipesPage({ user }) {
 
   const search = useCallback(async (activeFilters, ingredients, options = {}) => {
     const ing = ingredients ?? allIngredients
-    if (ing.length < 1) return
+    const browseMode = Boolean(activeFilters?.query?.trim() || activeFilters?.cuisine)
+    if (ing.length < 1 && !browseMode) return
     const key = ingredientCacheKey(ing)
     const gen = queryRef.current.gen + 1
     activeIngredientKeyRef.current = key
@@ -240,7 +263,9 @@ export default function RecipesPage({ user }) {
       if (added.length === 0 && !more) {
         toast({
           type: 'info',
-          message: 'No recipes matched. Try adding more ingredients or loosening filters.',
+          message: browseMode
+            ? 'No recipes matched your search or filters.'
+            : 'No recipes matched. Try adding more ingredients or loosening filters.',
           duration: 5000,
         })
       }
@@ -256,7 +281,8 @@ export default function RecipesPage({ user }) {
 
   const loadMore = useCallback(async () => {
     const q = queryRef.current
-    if (loadingMoreRef.current || !q.hasMore || q.ingredients.length < 1) return
+    const browseMode = Boolean(q.filters?.query?.trim() || q.filters?.cuisine)
+    if (loadingMoreRef.current || !q.hasMore || (q.ingredients.length < 1 && !browseMode)) return
     loadingMoreRef.current = true
     setLoadingMore(true)
     setLoadMoreError('')
@@ -288,7 +314,7 @@ export default function RecipesPage({ user }) {
   useEffect(() => {
     if (fridgeLoading || pantryLoading) return
 
-    if (allIngredients.length < 1) {
+    if (allIngredients.length < 1 && !hasBrowseFilter) {
       clearRecipesViewCache(user.id)
       activeIngredientKeyRef.current = ''
       hasSearched.current = false
@@ -335,11 +361,33 @@ export default function RecipesPage({ user }) {
       return
     }
 
-    if (activeIngredientKeyRef.current && activeIngredientKeyRef.current !== currentIngredientKey) {
+    if (activeIngredientKeyRef.current !== currentIngredientKey) {
       clearRecipesViewCache(user.id)
       search(filters, allIngredients, { keepSelected: Boolean(selectedRef.current) })
     }
-  }, [fridgeLoading, pantryLoading, currentIngredientKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fridgeLoading, pantryLoading, currentIngredientKey, hasBrowseFilter]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Debounce title search input so typing fires one RPC after a brief pause.
+  const searchMountedRef = useRef(false)
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true
+      return undefined
+    }
+    const trimmed = searchInput.trim()
+    if (trimmed === (filters.query ?? '').trim()) return undefined
+    const id = setTimeout(() => {
+      const next = { ...filters, query: trimmed }
+      setFilters(next)
+      if (trimmed || next.cuisine || allIngredients.length >= 1) {
+        search(next)
+      } else {
+        setRecipes([])
+        setHasMore(false)
+      }
+    }, 280)
+    return () => clearTimeout(id)
+  }, [searchInput]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Preload the next 24 recipes well before the user reaches the bottom so
   // scrolling feels continuous with no stall.
@@ -365,8 +413,27 @@ export default function RecipesPage({ user }) {
   }, [location.state])
 
   const handleFiltersChange = (newFilters) => {
+    const prev = filters
     setFilters(newFilters)
-    search(newFilters)
+    if (newFilters.query !== searchInput && newFilters.query === '') {
+      setSearchInput('')
+    }
+    // Toggling client-side useSoon does not require a new server search.
+    const onlyUseSoonChanged =
+      prev.useSoon !== newFilters.useSoon &&
+      prev.diet === newFilters.diet &&
+      prev.maxTime === newFilters.maxTime &&
+      prev.sort === newFilters.sort &&
+      prev.query === newFilters.query &&
+      prev.cuisine === newFilters.cuisine
+    if (!onlyUseSoonChanged) {
+      if (allIngredients.length >= 1 || newFilters.query?.trim() || newFilters.cuisine) {
+        search(newFilters)
+      } else {
+        setRecipes([])
+        setHasMore(false)
+      }
+    }
   }
 
   const handleSave = useCallback(async (recipe) => {
@@ -399,7 +466,7 @@ export default function RecipesPage({ user }) {
     toast({ type: 'success', message: `${recipe.title} added to ${slotType} on ${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][dayIdx]}${weekOffset ? ` ${weekPhrase(weekOffset)}` : ''}.`, duration: 4000 })
   }
 
-  const tooFewIngredients = !fridgeLoading && !pantryLoading && allIngredients.length < 1
+  const tooFewIngredients = !fridgeLoading && !pantryLoading && allIngredients.length < 1 && !hasBrowseFilter
 
   return (
     <div className="max-w-5xl mx-auto px-5 py-8">
@@ -410,7 +477,9 @@ export default function RecipesPage({ user }) {
           <PageHeader
             title="Recipes"
             art="Tomatoes"
-            subtitle={`${fridgeNames.length} fridge item${fridgeNames.length !== 1 ? 's' : ''}${staples.length > 0 ? ` and ${staples.length} pantry staple${staples.length !== 1 ? 's' : ''}` : ''}`}
+            subtitle={allIngredients.length > 0
+              ? `${fridgeNames.length} fridge item${fridgeNames.length !== 1 ? 's' : ''}${staples.length > 0 ? ` and ${staples.length} pantry staple${staples.length !== 1 ? 's' : ''}` : ''}`
+              : 'Search recipes or browse by cuisine'}
             actions={<>
               <Button variant="secondary" onClick={() => navigate('/fridge')}>
                 <ChevronLeft size={15} /> Fridge
@@ -456,16 +525,21 @@ export default function RecipesPage({ user }) {
           )}
 
           {/* BUG 2: Quick serving selector */}
-          {!tooFewIngredients && recipes.length > 0 && (
+          {!tooFewIngredients && displayedRecipes.length > 0 && (
             <div className="mb-4">
               <QuickServingSelector value={globalServings} onChange={setGlobalServings} />
             </div>
           )}
 
-          {!tooFewIngredients && (
-            <FilterBar filters={filters} onChange={handleFiltersChange}
-                       resultCount={showLoading ? null : recipes.length} loading={showLoading} />
-          )}
+          <FilterBar
+            filters={filters}
+            onChange={handleFiltersChange}
+            resultCount={showLoading ? null : displayedRecipes.length}
+            loading={showLoading}
+            searchInput={searchInput}
+            onSearchInputChange={setSearchInput}
+            expiringCount={expiringItems.length}
+          />
         </div>
       )}
 
@@ -483,7 +557,7 @@ export default function RecipesPage({ user }) {
           <IconTile art="Eggs" />
           <h2 className="text-2xl mb-2">Add an ingredient first</h2>
           <p className="text-[15px] mb-6" style={{ color: 'var(--ink-muted)' }}>
-            Log what you have in your fridge and Forage finds matching recipes.
+            Log what you have in your fridge to rank matches, or search by name or cuisine above.
           </p>
           <Button onClick={() => navigate('/fridge')}>
             <ChevronLeft size={15} /> Go to my fridge
@@ -496,10 +570,12 @@ export default function RecipesPage({ user }) {
         <div className="fade-in">
           <LoadingScreen
             variant="inline"
-            title="Matching recipes to your fridge…"
-            subtitle={allIngredients.length > 0
-              ? `Checking ${allIngredients.length} ingredient${allIngredients.length !== 1 ? 's' : ''} across our recipes`
-              : 'Loading your ingredients…'}
+            title={hasBrowseFilter ? 'Searching recipes…' : 'Matching recipes to your fridge…'}
+            subtitle={hasBrowseFilter
+              ? `Looking through our recipe collection${filters.cuisine ? ` for ${filters.cuisine} dishes` : ''}`
+              : allIngredients.length > 0
+                ? `Checking ${allIngredients.length} ingredient${allIngredients.length !== 1 ? 's' : ''} across our recipes`
+                : 'Loading your ingredients…'}
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
             {[...Array(9)].map((_, i) => (
@@ -528,14 +604,15 @@ export default function RecipesPage({ user }) {
       )}
 
       {/* Recipe grid */}
-      {!showLoading && !selected && !tooFewIngredients && recipes.length > 0 && (
+      {!showLoading && !selected && !tooFewIngredients && displayedRecipes.length > 0 && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 fade-in">
-            {recipes.map((recipe, idx) => (
+            {displayedRecipes.map((recipe, idx) => (
               <RecipeCard
                 key={recipe.id}
                 recipe={recipe}
                 priority={idx < 6}
+                expiringMatch={matchExpiringName(recipe)}
                 onClick={openRecipe}
                 isSaved={isSaved(recipe.id)}
                 onSave={() => handleSave(recipe)}
@@ -565,7 +642,7 @@ export default function RecipesPage({ user }) {
                 ) : (
                   <>
                     <p className="text-sm tabular-nums" style={{ color: 'var(--ink-muted)' }}>
-                      Showing {recipes.length} recipe{recipes.length !== 1 ? 's' : ''}
+                      Showing {displayedRecipes.length} recipe{displayedRecipes.length !== 1 ? 's' : ''}
                     </p>
                     <Button variant="secondary" onClick={loadMore}>
                       Show more recipes
@@ -573,10 +650,10 @@ export default function RecipesPage({ user }) {
                   </>
                 )}
               </>
-            ) : recipes.length > RECIPE_PAGE_SIZE ? (
+            ) : displayedRecipes.length > RECIPE_PAGE_SIZE ? (
               <>
                 <p className="text-sm tabular-nums" style={{ color: 'var(--ink-muted)' }}>
-                  That’s all {recipes.length} matching recipes.
+                  That’s all {displayedRecipes.length} matching recipes.
                 </p>
                 <button
                   type="button"
@@ -592,8 +669,8 @@ export default function RecipesPage({ user }) {
         </>
       )}
 
-      {/* No results (or filtered out by maxTime while more pages exist) */}
-      {!showLoading && !selected && recipes.length === 0 && !tooFewIngredients && !error && (
+      {/* No results (or filtered out by maxTime / useSoon while more pages exist) */}
+      {!showLoading && !selected && displayedRecipes.length === 0 && !tooFewIngredients && !error && (
         <div className="text-center py-24 fade-in">
           <IconTile art="Lemon" />
           <h2 className="text-2xl mb-2">{hasMore ? 'None found in this batch' : 'No recipes match'}</h2>

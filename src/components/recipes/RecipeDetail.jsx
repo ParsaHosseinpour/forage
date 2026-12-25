@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
-import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, UtensilsCrossed, CalendarPlus, ChefHat } from 'lucide-react'
+import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, UtensilsCrossed, CalendarPlus, ChefHat, Share2, Check } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { ingredientMatches } from '../../lib/recipeDb'
 import { getMissingTier } from '../../lib/recipeUtils'
 import { displayQty } from '../../lib/unitNorm'
+import { copyToClipboard } from '../../lib/shoppingLinks'
 import Button from '../ui/Button'
 import SaveButton from './SaveButton'
 import CookItModal from './CookItModal'
@@ -72,6 +73,24 @@ export default function RecipeDetail({
   const [showCookModal, setShowCookModal]   = useState(false)
   const [showScheduleModal, setShowScheduleModal] = useState(false)
   const [servingsOverride, setServingsOverride]   = useState({ id: null, value: null })
+  const [shareCopied, setShareCopied]       = useState(false)
+
+  const handleShare = async () => {
+    const url = `${window.location.origin}/r/${recipe.id}`
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: recipe.title, text: `Check out ${recipe.title} on Forage`, url })
+        return
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+      }
+    }
+    const ok = await copyToClipboard(url)
+    if (ok) {
+      setShareCopied(true)
+      setTimeout(() => setShareCopied(false), 2000)
+    }
+  }
 
   const loading  = result.id !== recipe.id
   const detail   = loading ? null : result.detail
@@ -143,6 +162,11 @@ export default function RecipeDetail({
           </h1>
           <div className="flex flex-wrap items-center justify-end gap-2.5 flex-shrink-0 mt-1">
             {onSave && <SaveButton saved={isSaved} onClick={onSave} size="lg" />}
+            <Button variant="secondary" size="sm" onClick={handleShare} aria-label="Share recipe link">
+              {shareCopied
+                ? <><Check size={15} style={{ color: 'var(--fresh)' }} /> Link copied</>
+                : <><Share2 size={15} /> Share</>}
+            </Button>
             {onCook && detail && (
               <Button variant="primary" size="sm" onClick={() => setShowCookModal(true)}>
                 <UtensilsCrossed size={15} /> I cooked this
@@ -161,6 +185,12 @@ export default function RecipeDetail({
           {(recipe.readyInMinutes || detail?.readyInMinutes) && (
             <span className="flex items-center gap-1.5">
               <Clock size={15} /> {recipe.readyInMinutes || detail.readyInMinutes} min
+            </span>
+          )}
+          {(recipe.cuisine || detail?.cuisine) && (
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                  style={{ background: 'var(--bg-sunk)', color: 'var(--ink)' }}>
+              {recipe.cuisine || detail.cuisine}
             </span>
           )}
           {detail?.sourceUrl && (

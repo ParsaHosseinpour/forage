@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check } from 'lucide-react'
 import { DEFAULT_STAPLES } from '../../hooks/usePantry'
+import { expiryInfo, getExpiringItems } from '../../lib/expiry'
 
 /** Fresh things first, then the cupboard, then the freezer. */
 const ORDER  = ['produce', 'dairy', 'protein', 'grains', 'pantry', 'frozen', 'other']
@@ -29,12 +30,33 @@ function Section({ id, title, note, first, action, collapsed = false, children }
 
 const rowClass = 'w-full min-h-[42px] sm:min-h-[38px] flex items-baseline gap-x-2 px-2 -mx-2 py-1.5 rounded-[6px] text-left transition-colors hover:bg-[var(--saffron-tint)]'
 
+function ExpiryBadge({ expiresOn }) {
+  const info = expiryInfo(expiresOn)
+  if (!info || !info.urgent) return null
+  const isExpired = info.status === 'expired'
+  return (
+    <span
+      className="text-[11px] font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 whitespace-nowrap"
+      style={{
+        background: isExpired ? 'var(--danger-tint)' : 'var(--carrot-tint)',
+        color:      isExpired ? 'var(--danger)' : 'var(--carrot)',
+        border:     `1px solid ${isExpired ? 'var(--danger-soft)' : 'var(--carrot-soft)'}`,
+      }}
+    >
+      {info.label}
+    </span>
+  )
+}
+
 function ItemRow({ item, onOpen }) {
   const qty = [item.quantity, item.unit].filter(Boolean).join(' ')
+  const exp = expiryInfo(item.expires_on)
+  const expAria = exp?.urgent ? `, ${exp.label}` : ''
   return (
     <li className="break-inside-avoid">
-      <button onClick={() => onOpen(item)} className={`${rowClass} flex-wrap justify-between sm:flex-nowrap sm:justify-start`} aria-label={`${item.name}${qty ? `, ${qty}` : ''}. Edit or remove.`}>
+      <button onClick={() => onOpen(item)} className={`${rowClass} flex-wrap justify-between sm:flex-nowrap sm:justify-start`} aria-label={`${item.name}${qty ? `, ${qty}` : ''}${expAria}. Edit or remove.`}>
         <span className="text-[16px] font-semibold min-w-0 [overflow-wrap:anywhere] leading-snug">{item.name}</span>
+        <ExpiryBadge expiresOn={item.expires_on} />
         {qty && (
           <>
             <span aria-hidden className="hidden sm:block flex-1 min-w-[10px] self-end mb-[6px] border-b-[1.5px] border-dotted" style={{ borderColor: 'var(--ink-muted)', opacity: 0.45 }} />
@@ -49,11 +71,14 @@ function ItemRow({ item, onOpen }) {
 export default function FridgeIndex({ items, query, onOpen, isActive, onToggle, loadingStaples }) {
   const q = query.trim().toLowerCase()
 
+  const filteredItems = items.filter(i => !q || i.name.toLowerCase().includes(q))
+  const expiring = getExpiringItems(filteredItems)
+
   const groups = ORDER
     .map(cat => ({
       cat,
-      list: items
-        .filter(i => i.category === cat && (!q || i.name.toLowerCase().includes(q)))
+      list: filteredItems
+        .filter(i => i.category === cat)
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
     .filter(g => g.list.length)
@@ -65,8 +90,19 @@ export default function FridgeIndex({ items, query, onOpen, isActive, onToggle, 
 
   return (
     <div>
+      {expiring.length > 0 && (
+        <Section
+          id="use-soon"
+          first
+          title="Use soon"
+          note={`${expiring.length} expiring`}
+        >
+          {expiring.map(item => <ItemRow key={`soon-${item.id}`} item={item} onOpen={onOpen} />)}
+        </Section>
+      )}
+
       {groups.map((g, i) => (
-        <Section key={g.cat} id={g.cat} first={i === 0} title={LABELS[g.cat]}
+        <Section key={g.cat} id={g.cat} first={expiring.length === 0 && i === 0} title={LABELS[g.cat]}
                  note={`${g.list.length} item${g.list.length !== 1 ? 's' : ''}`}>
           {g.list.map(item => <ItemRow key={item.id} item={item} onOpen={onOpen} />)}
         </Section>

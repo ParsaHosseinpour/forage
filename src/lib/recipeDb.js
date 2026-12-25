@@ -102,12 +102,39 @@ export const countRecipesInDb = async () => {
 
 export const RECIPE_PAGE_SIZE = 24
 
+// Curated cuisines using exact values stored in public.recipes.cuisine.
+// (Some Food.com imports store category words like 'Dessert' or 'France'.)
+export const CUISINE_OPTIONS = [
+  { value: '',              label: 'All cuisines' },
+  { value: 'Iranian',       label: 'Iranian' },
+  { value: 'Italian',       label: 'Italian' },
+  { value: 'Chinese',       label: 'Chinese' },
+  { value: 'Thai',          label: 'Thai' },
+  { value: 'Vietnamese',    label: 'Vietnamese' },
+  { value: 'Turkish',       label: 'Turkish' },
+  { value: 'Mexican',       label: 'Mexican' },
+  { value: 'Greek',         label: 'Greek' },
+  { value: 'Moroccan',      label: 'Moroccan' },
+  { value: 'Japanese',      label: 'Japanese' },
+  { value: 'Spanish',       label: 'Spanish' },
+  { value: 'British',       label: 'British' },
+  { value: 'France',        label: 'French' },
+  { value: 'India',         label: 'Indian' },
+  { value: 'United States', label: 'American' },
+  { value: 'Saudi Arabian', label: 'Saudi' },
+]
+
 // Flips to false if the deployed Supabase function does not have p_offset yet
 // (before supabase_step22_recipe_pagination.sql is run).
 let rpcSupportsOffset = true
+let rpcSupportsSearchFilters = true
 
 function isMissingOffsetParam(error) {
   return error?.code === 'PGRST202' || /p_offset|could not find the function/i.test(error?.message ?? '')
+}
+
+function isMissingSearchParams(error) {
+  return error?.code === 'PGRST202' || /p_query|p_cuisine/i.test(error?.message ?? '')
 }
 
 export function hasValidImage(url) {
@@ -147,8 +174,10 @@ export const findRecipesInDb = async (ingredients, filters = {}, limitOrOptions 
     ? { limit: limitOrOptions, offset: 0 }
     : (limitOrOptions ?? {})
 
-  const pIngredients = ingredients.map(i => normalizeIngredient(i.trim())).filter(Boolean)
+  const pIngredients = (ingredients ?? []).map(i => normalizeIngredient(i.trim())).filter(Boolean)
   const pDiet = filters.diet ? filters.diet.toLowerCase() : null
+  const pQuery = filters.query ? String(filters.query).trim() : null
+  const pCuisine = filters.cuisine ? String(filters.cuisine).trim() : null
 
   // Not passing p_max_time to the RPC — the DB's cook_time column is
   // often null (TheMealDB doesn't supply it), so the time filter is applied
@@ -158,12 +187,26 @@ export const findRecipesInDb = async (ingredients, filters = {}, limitOrOptions 
   let usedOffset = rpcSupportsOffset
 
   if (usedOffset) {
-    ;({ data, error } = await supabase.rpc('search_by_ingredients', {
+    const params = {
       p_ingredients: pIngredients,
       p_limit:       limit,
       p_diet:        pDiet,
       p_offset:      offset,
-    }))
+    }
+    if (rpcSupportsSearchFilters && (pQuery || pCuisine)) {
+      if (pQuery) params.p_query = pQuery
+      if (pCuisine) params.p_cuisine = pCuisine
+    }
+    ;({ data, error } = await supabase.rpc('search_by_ingredients', params))
+    if (error && (pQuery || pCuisine) && isMissingSearchParams(error)) {
+      rpcSupportsSearchFilters = false
+      ;({ data, error } = await supabase.rpc('search_by_ingredients', {
+        p_ingredients: pIngredients,
+        p_limit:       limit,
+        p_diet:        pDiet,
+        p_offset:      offset,
+      }))
+    }
     if (error && isMissingOffsetParam(error)) {
       rpcSupportsOffset = false
       usedOffset = false

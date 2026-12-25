@@ -51,7 +51,7 @@ describe('useRecipesPrefetch', () => {
     expect(findRecipes).toHaveBeenCalledTimes(1)
     expect(findRecipes).toHaveBeenCalledWith(
       expect.arrayContaining(['egg', 'tomato', 'salt']),
-      { diet: '', maxTime: '', sort: 'popularity' },
+      { diet: '', maxTime: '', sort: 'popularity', query: '', cuisine: '', useSoon: false },
       { limit: 24, offset: 0 },
     )
     const cached = getRecipesViewCache('u1')

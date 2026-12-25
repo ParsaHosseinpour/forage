@@ -207,4 +207,49 @@ describe('ShoppingList buying flow redesign', () => {
     )
     expect(screen.getByText('Your list is empty')).toBeInTheDocument()
   })
+
+  it('moves checked items to the fridge from both partial and all-ticked views', async () => {
+    const { byRecipe, need, have } = makeFixture()
+    const onMoveCheckedToFridge = vi.fn().mockResolvedValue(undefined)
+
+    const { rerender } = render(
+      <ShoppingList
+        byRecipe={byRecipe}
+        need={need}
+        have={have}
+        isChecked={(name) => name === 'eggs'}
+        onToggle={vi.fn()}
+        onClearAll={vi.fn()}
+        onMoveCheckedToFridge={onMoveCheckedToFridge}
+        checkedCount={1}
+        loading={false}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 checked to fridge/i }))
+    await waitFor(() => {
+      expect(onMoveCheckedToFridge).toHaveBeenCalledTimes(1)
+      expect(onMoveCheckedToFridge).toHaveBeenCalledWith([need[1]])
+    })
+
+    onMoveCheckedToFridge.mockClear()
+    rerender(
+      <ShoppingList
+        byRecipe={byRecipe}
+        need={need}
+        have={have}
+        isChecked={() => true}
+        onToggle={vi.fn()}
+        onClearAll={vi.fn()}
+        onMoveCheckedToFridge={onMoveCheckedToFridge}
+        checkedCount={2}
+        loading={false}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Add 2 items to fridge/i }))
+    await waitFor(() => {
+      expect(onMoveCheckedToFridge).toHaveBeenCalledWith(need)
+    })
+  })
 })

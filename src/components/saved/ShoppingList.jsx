@@ -277,11 +277,13 @@ export default function ShoppingList({
   byRecipe,
   need = [], have = [],
   isChecked, onToggle, onClearAll, checkedCount, loading, online = true,
+  onMoveCheckedToFridge,
 }) {
   const [showFridgeItems, setShowFridgeItems] = useState(false)
   const [openRowKey, setOpenRowKey] = useState(null)
   const [instacartModalOpen, setInstacartModalOpen] = useState(false)
   const [listCopied, setListCopied] = useState(false)
+  const [movingToFridge, setMovingToFridge] = useState(false)
   const [region, setRegion] = useStoreRegion()
 
   // Close an expanded per-row store menu on Escape
@@ -300,6 +302,11 @@ export default function ShoppingList({
     [need, isChecked],
   )
 
+  const checkedItems = useMemo(
+    () => need.filter(i => !i._inFridge && isChecked(i.name)),
+    [need, isChecked],
+  )
+
   const totalNeed    = need.length
   const totalHave    = have.length
   const missingCount = orderableItems.length
@@ -311,6 +318,16 @@ export default function ShoppingList({
     if (ok) {
       setListCopied(true)
       setTimeout(() => setListCopied(false), 2000)
+    }
+  }
+
+  const handleMoveChecked = async () => {
+    if (!onMoveCheckedToFridge || checkedItems.length === 0 || movingToFridge) return
+    setMovingToFridge(true)
+    try {
+      await onMoveCheckedToFridge(checkedItems)
+    } finally {
+      setMovingToFridge(false)
     }
   }
 
@@ -352,9 +369,16 @@ export default function ShoppingList({
         <p className="text-[15px] mb-6" style={{ color: 'var(--ink-muted)' }}>
           All {totalNeed} item{totalNeed !== 1 ? 's' : ''} checked off. Time to cook.
         </p>
-        <Button variant="secondary" onClick={onClearAll}>
-          <Trash2 size={14} /> Clear list
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {onMoveCheckedToFridge && checkedItems.length > 0 && (
+            <Button variant="primary" loading={movingToFridge} onClick={handleMoveChecked}>
+              <Check size={15} /> Add {checkedItems.length} item{checkedItems.length !== 1 ? 's' : ''} to fridge
+            </Button>
+          )}
+          <Button variant="secondary" onClick={onClearAll}>
+            <Trash2 size={14} /> Clear list
+          </Button>
+        </div>
       </div>
     )
   }
@@ -433,26 +457,42 @@ export default function ShoppingList({
           </div>
         </div>
 
-        {missingCount > 0 && (
+        {(missingCount > 0 || (onMoveCheckedToFridge && checkedItems.length > 0)) && (
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setInstacartModalOpen(true)}
-            >
-              <BrandLogo brand="instacart" height={15} onDark />
-              <span>Shop {missingCount} missing on Instacart</span>
-            </Button>
+            {missingCount > 0 && (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => setInstacartModalOpen(true)}
+              >
+                <BrandLogo brand="instacart" height={15} onDark />
+                <span>Shop {missingCount} missing on Instacart</span>
+              </Button>
+            )}
 
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={handleCopyList}
-            >
-              {listCopied
-                ? <><Check size={15} style={{ color: 'var(--fresh)' }} /> Copied</>
-                : <><Copy size={15} /> Copy list</>}
-            </Button>
+            {missingCount > 0 && (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={handleCopyList}
+              >
+                {listCopied
+                  ? <><Check size={15} style={{ color: 'var(--fresh)' }} /> Copied</>
+                  : <><Copy size={15} /> Copy list</>}
+              </Button>
+            )}
+
+            {onMoveCheckedToFridge && checkedItems.length > 0 && (
+              <Button
+                variant={missingCount > 0 ? 'secondary' : 'primary'}
+                size="md"
+                loading={movingToFridge}
+                onClick={handleMoveChecked}
+              >
+                <Check size={15} />
+                <span>Add {checkedItems.length} checked to fridge</span>
+              </Button>
+            )}
           </div>
         )}
       </div>

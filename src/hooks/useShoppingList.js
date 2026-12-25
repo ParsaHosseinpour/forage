@@ -124,6 +124,17 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
     else          await checkShoppingItem(userId, key)
   }, [checked, userId])
 
+  const uncheckMany = useCallback(async (names = []) => {
+    const keys = [...new Set(names.map(n => (n || '').toLowerCase().trim()).filter(Boolean))]
+    if (keys.length === 0) return
+    setChecked(prev => {
+      const next = new Set(prev)
+      for (const k of keys) next.delete(k)
+      return next
+    })
+    await Promise.all(keys.map(k => uncheckShoppingItem(userId, k)))
+  }, [userId])
+
   const clearAll = useCallback(async () => {
     setChecked(new Set())
     await clearShoppingChecks(userId)
@@ -132,5 +143,5 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
   const isChecked    = (name) => checked.has((name || '').toLowerCase().trim())
   const checkedCount = need.filter(i => isChecked(i.name)).length
 
-  return { byRecipe, need, have, loading, toggle, clearAll, isChecked, checkedCount }
+  return { byRecipe, need, have, loading, toggle, uncheckMany, clearAll, isChecked, checkedCount }
 }

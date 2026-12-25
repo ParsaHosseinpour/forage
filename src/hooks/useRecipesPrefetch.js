@@ -53,6 +53,9 @@ export function useRecipesPrefetch(user, { activePath = '' } = {}) {
       diet: prefs.defaultDiet ?? '',
       maxTime: '',
       sort: DEFAULT_PREFETCH_SORT,
+      query: '',
+      cuisine: '',
+      useSoon: false,
     }
     const filtersKey = filtersCacheKey(defaultFilters)
 

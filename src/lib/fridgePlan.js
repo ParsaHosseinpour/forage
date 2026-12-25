@@ -1,4 +1,5 @@
 import { sanitiseUnit, mergeQuantity, toBaseUnit } from './unitNorm'
+import { earlierExpiryDate } from './expiry'
 
 /**
  * Decide what adding an ingredient should do, without touching the network:
@@ -8,8 +9,9 @@ import { sanitiseUnit, mergeQuantity, toBaseUnit } from './unitNorm'
  *
  * Returns { kind: 'merge', id, patch } or { kind: 'insert', row }.
  */
-export function planAdd({ name, quantity, unit, category }, items) {
+export function planAdd({ name, quantity, unit, category, expires_on }, items) {
   const cleanName = name.trim()
+  const cleanExpiry = expires_on ? String(expires_on).trim() : null
 
   // "1L chicken" becomes "1 chicken": drop units that make no physical sense.
   const cleanUnit = sanitiseUnit(cleanName, unit)
@@ -30,11 +32,16 @@ export function planAdd({ name, quantity, unit, category }, items) {
       { quantity: storeQty,          unit: storeUnit || '' },
     )
     // null means the units are incompatible: fall through to a new row.
-    if (merged !== null) return { kind: 'merge', id: existing.id, patch: merged }
+    if (merged !== null) {
+      const nextExpiry = cleanExpiry ? earlierExpiryDate(existing.expires_on, cleanExpiry) : null
+      const patch = nextExpiry && nextExpiry !== existing.expires_on
+        ? { ...merged, expires_on: nextExpiry }
+        : merged
+      return { kind: 'merge', id: existing.id, patch }
+    }
   }
 
-  return {
-    kind: 'insert',
-    row: { name: cleanName, quantity: storeQty, unit: storeUnit, category: category || 'other' },
-  }
+  const row = { name: cleanName, quantity: storeQty, unit: storeUnit, category: category || 'other' }
+  if (cleanExpiry) row.expires_on = cleanExpiry
+  return { kind: 'insert', row }
 }

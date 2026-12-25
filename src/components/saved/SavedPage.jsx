@@ -8,6 +8,7 @@ import { usePantry } from '../../hooks/usePantry'
 import { useCookHistory } from '../../hooks/useCookHistory'
 import { useToast } from '../ui/toastContext'
 import { refreshRecipeMatch } from '../../lib/recipeDb'
+import { detectCategory } from '../../lib/ingredientParser'
 import { useMealPlan, usePlannedMeals, weekPhrase } from '../../hooks/useMealPlan'
 import RecipeCard, { RecipeCardSkeleton } from '../recipes/RecipeCard'
 import RecipeDetail from '../recipes/RecipeDetail'
@@ -35,7 +36,7 @@ export default function SavedPage({ user }) {
   useBackToClose(!!selected, () => setSelected(null))
   const [cookModalRecipe, setCookModal] = useState(null) // recipe being cooked from card
 
-  const { items: fridgeItems, remove: fridgeRemove, update: fridgeUpdate } = useFridge(user.id)
+  const { items: fridgeItems, add: fridgeAdd, remove: fridgeRemove, update: fridgeUpdate } = useFridge(user.id)
   const { staples }                            = usePantry(user.id)
   const { saved, loading, toggle, isSaved }    = useSavedRecipes(user.id)
   const { logCook }                            = useCookHistory(user.id)
@@ -43,9 +44,42 @@ export default function SavedPage({ user }) {
   const { addSlot }                            = useMealPlan(user.id)
   const { slots: plannedSlots, reload: reloadPlanned } = usePlannedMeals(user.id, weeks)
   const { byRecipe, need, have, isChecked, toggle: checkToggle,
-          clearAll, checkedCount, loading: listLoading } = useShoppingList(user.id, saved, fridgeItems, staples, plannedSlots)
+          uncheckMany, clearAll, checkedCount, loading: listLoading } = useShoppingList(user.id, saved, fridgeItems, staples, plannedSlots)
 
   const fridgeNames = fridgeItems.map(i => i.name)
+
+  const handleMoveCheckedToFridge = async (checkedItems) => {
+    const movedNames = []
+    let failed = 0
+    for (const item of checkedItems) {
+      try {
+        await fridgeAdd({
+          name: item.name,
+          quantity: item.amount ?? '',
+          unit: item.unit ?? '',
+          category: detectCategory(item.name),
+        })
+        movedNames.push(item.name)
+      } catch {
+        failed += 1
+      }
+    }
+    if (movedNames.length > 0) {
+      await uncheckMany(movedNames)
+      toast({
+        type: 'success',
+        message: `Added ${movedNames.length} item${movedNames.length !== 1 ? 's' : ''} to your fridge.`,
+        duration: 4000,
+      })
+    }
+    if (failed > 0) {
+      toast({
+        type: 'error',
+        message: `Could not add ${failed} item${failed !== 1 ? 's' : ''} to your fridge.`,
+        duration: 4000,
+      })
+    }
+  }
 
   const handleSchedule = async (dayIdx, slotType, recipe, weekOffset = 0) => {
     await addSlot(dayIdx, slotType, recipe, weekOffset)
@@ -215,6 +249,7 @@ export default function SavedPage({ user }) {
           isChecked={isChecked}
           onToggle={checkToggle}
           onClearAll={clearAll}
+          onMoveCheckedToFridge={handleMoveCheckedToFridge}
           checkedCount={checkedCount}
           loading={listLoading}
           online={online}

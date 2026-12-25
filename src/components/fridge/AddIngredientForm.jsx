@@ -7,7 +7,7 @@ import { parseBulkIngredients, detectCategory } from '../../lib/ingredientParser
 import { getIngredientDefaults } from '../../lib/ingredientSuggestions'
 import { CATEGORIES, UNITS } from '../../lib/fridgeConstants'
 
-const DEFAULT = { name: '', quantity: '', unit: '', category: 'produce' }
+const DEFAULT = { name: '', quantity: '', unit: '', category: 'produce', expires_on: '' }
 
 // ── Single ingredient form ───────────────────────────────────────────────────
 
@@ -81,13 +81,24 @@ function SingleForm({ onAdd, onClose, initialName = '' }) {
         </div>
       </div>
 
-      <div>
-        <Label htmlFor="ing-cat">Category</Label>
-        <Select id="ing-cat" value={form.category} onChange={set('category')}>
-          {CATEGORIES.map(c => (
-            <option key={c.value} value={c.value}>{c.label}</option>
-          ))}
-        </Select>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <Label htmlFor="ing-cat">Category</Label>
+          <Select id="ing-cat" value={form.category} onChange={set('category')}>
+            {CATEGORIES.map(c => (
+              <option key={c.value} value={c.value}>{c.label}</option>
+            ))}
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor="ing-expiry">Use by (optional)</Label>
+          <Input
+            id="ing-expiry"
+            type="date"
+            value={form.expires_on}
+            onChange={set('expires_on')}
+          />
+        </div>
       </div>
 
       {error && <p role="alert" className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
