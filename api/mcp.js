@@ -1,9 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { applyCorsHeaders, authenticateRequest, isAllowedOrigin } from './_lib/auth.js'
+import { applyCorsHeaders, authenticateRequest, getClientIp, isAllowedOrigin } from './_lib/auth.js'
+import { createRateLimiter } from './_lib/rateLimit.js'
 import { registerForageTools } from './_lib/tools.js'
 
 const MAX_BODY_BYTES = 1_048_576 // 1 MB
+const DEFAULT_USER_RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
+const DEFAULT_AUTH_FAIL_LIMIT = { maxRequests: 20, windowMs: 60_000 }
 
 function ensureJsonAcceptHeader(req) {
   const current = String(req.headers?.accept || '')
@@ -67,7 +70,11 @@ export function createForageMcpServer(context) {
  * Authenticates every request independently using the caller's Supabase JWT
  * so Postgres Row Level Security (RLS) isolates every user's data strictly.
  */
-export function createMcpHandler({ authenticate = authenticateRequest } = {}) {
+export function createMcpHandler({
+  authenticate = authenticateRequest,
+  userLimiter = createRateLimiter(DEFAULT_USER_RATE_LIMIT),
+  authFailLimiter = createRateLimiter(DEFAULT_AUTH_FAIL_LIMIT),
+} = {}) {
   return async function handler(req, res) {
     const origin = req.headers?.origin
     if (origin && !isAllowedOrigin(origin, req)) {
@@ -93,14 +100,35 @@ export function createMcpHandler({ authenticate = authenticateRequest } = {}) {
       })
     }
 
+    const clientIp = getClientIp(req)
+    const ipGate = authFailLimiter.check(clientIp)
+    if (!ipGate.allowed) {
+      res.setHeader('Retry-After', String(ipGate.retryAfterSec))
+      return res.status(429).json({
+        error: 'rate_limited',
+        error_description: 'Too many failed authentication attempts. Please wait and try again.',
+      })
+    }
+
     const auth = await authenticate(req)
     if (!auth.ok) {
+      if (auth.status === 401) authFailLimiter.consume(clientIp)
       if (auth.wwwAuthenticate) {
         res.setHeader('WWW-Authenticate', auth.wwwAuthenticate)
       }
       return res.status(auth.status).json({
         error: auth.error,
         error_description: auth.message,
+      })
+    }
+
+    const userGate = userLimiter.consume(auth.user?.id || clientIp)
+    if (!userGate.allowed) {
+      res.setHeader('Retry-After', String(userGate.retryAfterSec))
+      return res.status(429).json({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Rate limit exceeded. Please wait before making more requests.' },
+        id: null,
       })
     }
 

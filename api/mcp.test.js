@@ -1018,3 +1018,69 @@ describe('Dec 25 bug-report regressions', () => {
     expect(list.items.find((i) => i.name === 'cayenne pepper').display).toBe('⅛ tsp')
   })
 })
+
+describe('MCP abuse and rate-limit guards', () => {
+  it('throttles repeated auth failures per IP before calling authenticate again', async () => {
+    const { createRateLimiter } = await import('./_lib/rateLimit.js')
+    const authSpy = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      error: 'invalid_token',
+      message: 'Invalid token.',
+    }))
+    const handler = createMcpHandler({
+      authenticate: authSpy,
+      authFailLimiter: createRateLimiter({ maxRequests: 2, windowMs: 60_000 }),
+      userLimiter: createRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+    })
+
+    const makeReq = () => createMockReq({ headers: { 'x-real-ip': '203.0.113.7', authorization: 'Bearer bad' } })
+    const r1 = createMockRes()
+    const r2 = createMockRes()
+    const r3 = createMockRes()
+    await handler(makeReq(), r1)
+    await handler(makeReq(), r2)
+    await handler(makeReq(), r3)
+
+    expect(r1.statusCode).toBe(401)
+    expect(r2.statusCode).toBe(401)
+    expect(r3.statusCode).toBe(429)
+    expect(r3.getHeader('Retry-After')).toBeTruthy()
+    expect(authSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('throttles excessive authenticated MCP requests per user with 429 and Retry-After', async () => {
+    const { createRateLimiter } = await import('./_lib/rateLimit.js')
+    const supabase = createMockSupabase()
+    const handler = createMcpHandler({
+      authenticate: async () => ({ ok: true, user: USER, supabase }),
+      authFailLimiter: createRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+      userLimiter: createRateLimiter({ maxRequests: 1, windowMs: 60_000 }),
+    })
+
+    const req1 = createMockReq({
+      headers: { authorization: 'Bearer valid', accept: 'application/json' },
+      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+    })
+    const req2 = createMockReq({
+      headers: { authorization: 'Bearer valid', accept: 'application/json' },
+      body: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    })
+    const res1 = createMockRes()
+    const res2 = createMockRes()
+    await handler(req1, res1)
+    await handler(req2, res2)
+
+    expect(res1.statusCode).toBe(200)
+    expect(res2.statusCode).toBe(429)
+    expect(res2.getHeader('Retry-After')).toBeTruthy()
+  })
+
+  it('rejects oversized Bearer tokens and untrusted *.vercel.app origins', async () => {
+    const { extractBearerToken, isAllowedOrigin } = await import('./_lib/auth.js')
+    expect(extractBearerToken({ headers: { authorization: `Bearer ${'a'.repeat(4097)}` } })).toBeNull()
+    expect(extractBearerToken({ headers: { authorization: 'Bearer good.jwt.token' } })).toBe('good.jwt.token')
+    expect(isAllowedOrigin('https://evil-forage-clone.vercel.app', { headers: { host: 'forages.cv' } })).toBe(false)
+    expect(isAllowedOrigin('https://forages.cv', { headers: { host: 'forages.cv' } })).toBe(true)
+  })
+})

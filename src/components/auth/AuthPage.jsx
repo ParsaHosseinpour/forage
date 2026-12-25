@@ -31,11 +31,28 @@ export default function AuthPage() {
   const [success, setSuccess]   = useState('')
   // When sign-in fails because the email isn't confirmed yet, offer a resend button
   const [showResend, setShowResend] = useState(false)
+  // Lightweight 60s client cooldown after sending auth emails (server limits remain the real guard)
+  const [emailCooldown, setEmailCooldown] = useState(0)
+
+  useEffect(() => {
+    if (emailCooldown <= 0) return undefined
+    const id = setTimeout(() => setEmailCooldown(c => Math.max(0, c - 1)), 1000)
+    return () => clearTimeout(id)
+  }, [emailCooldown])
+
+  const formatAuthError = (err) => {
+    const msg = err?.message || 'Something went wrong. Please try again.'
+    if (err?.status === 429 || /rate limit|too many requests|for security purposes/i.test(msg)) {
+      return 'Too many attempts — please wait a minute before trying again.'
+    }
+    return msg
+  }
 
   const resetMessages = () => { setError(''); setSuccess(''); setShowResend(false) }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if ((mode === 'signup' || mode === 'forgot') && emailCooldown > 0) return
     resetMessages()
     setLoading(true)
 
@@ -44,11 +61,13 @@ export default function AuthPage() {
         const { error } = await signUp(email, password)
         if (error) throw error
         setSuccess('Check your email to confirm your account, then sign in.')
+        setEmailCooldown(60)
 
       } else if (mode === 'forgot') {
         const { error } = await requestPasswordReset(email)
         if (error) throw error
         setSuccess("Check your email for a password reset link.")
+        setEmailCooldown(60)
 
       } else {
         const { error } = await signIn(email, password)
@@ -56,10 +75,10 @@ export default function AuthPage() {
         // useAuth in App.jsx will detect the new session automatically
       }
     } catch (err) {
-      setError(err.message)
+      setError(formatAuthError(err))
       // Supabase returns this exact message when the account exists but
       // the confirmation email was never clicked
-      if (mode === 'signin' && /email not confirmed/i.test(err.message)) {
+      if (mode === 'signin' && /email not confirmed/i.test(err?.message || '')) {
         setShowResend(true)
       }
     } finally {
@@ -80,6 +99,7 @@ export default function AuthPage() {
   }
 
   const handleResend = async () => {
+    if (emailCooldown > 0) return
     setLoading(true)
     setError('')
     try {
@@ -87,8 +107,9 @@ export default function AuthPage() {
       if (error) throw error
       setSuccess('Confirmation email resent — check your inbox.')
       setShowResend(false)
+      setEmailCooldown(60)
     } catch (err) {
-      setError(err.message)
+      setError(formatAuthError(err))
     } finally {
       setLoading(false)
     }
@@ -230,10 +251,16 @@ export default function AuthPage() {
               </p>
             )}
 
-            <Button type="submit" size="lg" loading={loading} disabled={googleLoading} className="w-full mt-2">
+            <Button
+              type="submit"
+              size="lg"
+              loading={loading}
+              disabled={googleLoading || ((mode === 'signup' || mode === 'forgot') && emailCooldown > 0)}
+              className="w-full mt-2"
+            >
               {mode === 'signin' && 'Sign in'}
-              {mode === 'signup' && 'Create account'}
-              {mode === 'forgot' && 'Send reset link'}
+              {mode === 'signup' && (emailCooldown > 0 ? `Wait ${emailCooldown}s` : 'Create account')}
+              {mode === 'forgot' && (emailCooldown > 0 ? `Wait ${emailCooldown}s` : 'Send reset link')}
             </Button>
           </form>
 

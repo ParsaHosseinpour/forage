@@ -48,10 +48,28 @@ function isSameHostOrigin(origin, req) {
 function isVercelPreviewOrigin(origin) {
   try {
     const u = new URL(origin)
-    return u.protocol === 'https:' && u.hostname.endsWith('.vercel.app') && u.hostname.includes('forage')
+    if (u.protocol !== 'https:') return false
+    const allowedHosts = [
+      process.env.VERCEL_URL,
+      process.env.VERCEL_BRANCH_URL,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    ]
+      .map((h) => String(h || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, ''))
+      .filter(Boolean)
+    return allowedHosts.includes(u.hostname.toLowerCase())
   } catch {
     return false
   }
+}
+
+export function getClientIp(req) {
+  const realIp = String(req?.headers?.['x-real-ip'] || '').trim()
+  if (realIp) return realIp
+  const vercelFwd = String(req?.headers?.['x-vercel-forwarded-for'] || '').split(',')[0].trim()
+  if (vercelFwd) return vercelFwd
+  const xff = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim()
+  if (xff) return xff
+  return String(req?.socket?.remoteAddress || 'unknown').trim()
 }
 
 /**
@@ -78,7 +96,7 @@ export function applyCorsHeaders(res, req) {
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version')
-  res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate')
+  res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate, Retry-After')
   res.setHeader('Cache-Control', 'no-store')
 }
 
@@ -117,7 +135,11 @@ export function extractBearerToken(req) {
   const header = req?.headers?.authorization || req?.headers?.Authorization
   if (typeof header !== 'string') return null
   const match = header.match(/^Bearer\s+([^\s]+)$/i)
-  return match ? match[1].trim() : null
+  if (!match) return null
+  const token = match[1].trim()
+  // Reject absurdly long or non-printable tokens before hitting Supabase Auth.
+  if (!token || token.length > 4096 || /[^\x21-\x7e]/.test(token)) return null
+  return token
 }
 
 /**

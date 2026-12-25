@@ -71,10 +71,22 @@ export default function PrivacyPage({ user = null }) {
         <Section title="What Forage stores">
           <p>When you create an account and use the app, Forage stores:</p>
           <ul className="list-disc pl-5 space-y-1.5">
-            <li><strong>Account details:</strong> your email address and a hashed password (managed by Supabase Auth).</li>
+            <li><strong>Account details:</strong> your email address and a hashed password, or basic profile/provider ID if you use Google Sign-In (managed by Supabase Auth).</li>
             <li><strong>Profile preferences:</strong> optional display name, default servings, and default diet filter.</li>
             <li><strong>Kitchen data:</strong> fridge ingredients (including optional expiry dates), pantry staples, saved recipes, shopping list ticks, meal plans, and cooking history (including meal types and ratings).</li>
             <li><strong>Recipe problem reports (optional):</strong> when you submit “Report a problem” on a recipe, Forage stores the recipe ID, title, issue category, optional message, and your account ID (if signed in). For spam and rate-limit protection, it also stores a one-way SHA-256 hash derived from the request IP — never your raw IP address.</li>
+          </ul>
+        </Section>
+
+        <Section title="AI agent connections (optional MCP server)">
+          <p>
+            If you choose to connect an external AI app (such as Claude or ChatGPT) to Forage’s remote MCP endpoint
+            (<code>forages.cv/api/mcp</code>), you explicitly approve access on the OAuth consent screen first:
+          </p>
+          <ul className="list-disc pl-5 space-y-1.5">
+            <li><strong>Scoped access:</strong> the AI app receives an OAuth access token tied only to your account, allowing it to read and update your fridge, pantry staples, saved recipes, shopping list, and cooking history via Postgres Row Level Security.</li>
+            <li><strong>No chat storage:</strong> Forage does not receive or store your AI chat history, uploaded receipt photos, or prompts. Anything you share with your AI app is governed by that provider’s privacy policy.</li>
+            <li><strong>Revoking access:</strong> you can revoke the AI connection in your AI app or Supabase Auth sessions, and deleting your Forage account immediately stops all future access.</li>
           </ul>
         </Section>
 
@@ -98,6 +110,7 @@ export default function PrivacyPage({ user = null }) {
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li><strong>Strictly necessary:</strong> your Supabase sign-in session token (<code>sb-*-auth-token</code>) and your saved cookie choice (<code>forage:v1:consent</code>).</li>
+            <li><strong>Display preference:</strong> your selected shopping region (<code>forage:v1:store-region</code>, CA or US).</li>
             <li><strong>Offline fridge storage (optional):</strong> a copy of your fridge items, pantry staples, and any unsynced edits (<code>forage:v1:&lt;user&gt;:*</code>) so the Fridge page works without internet. Signing out clears this data on that device.</li>
             <li><strong>App shell cache:</strong> pages, styles, and icons saved by the service worker so Forage opens offline. Personal database responses are never placed in the service worker cache.</li>
             <li><strong>Google Fonts (optional):</strong> font stylesheets and files cached after loading Young Serif and Albert Sans from Google Fonts.</li>
@@ -112,13 +125,14 @@ export default function PrivacyPage({ user = null }) {
         <Section title="Third-party services">
           <p>Forage relies on a small set of providers to run:</p>
           <ul className="list-disc pl-5 space-y-1.5">
-            <li><strong>Supabase</strong> for sign-in and database hosting.</li>
+            <li><strong>Supabase</strong> for sign-in (including optional OAuth 2.1 tokens for AI agents), database hosting, and Storage for original Iranian recipe photos.</li>
             <li><strong>Resend</strong> (connected to Supabase Auth) to deliver account emails such as sign-up confirmation and password reset links.</li>
             <li><strong>Google Sign-In</strong> (optional, only if you choose “Continue with Google”), which shares your Google account email and basic profile info with Supabase Auth to sign you in.</li>
             <li><strong>Vercel</strong> for web hosting, basic server/request logs, and cookieless <strong>Web Analytics &amp; Speed Insights</strong> (aggregate pageviews, referrers, device type, and load-speed metrics without cookies or cross-site tracking).</li>
             <li><strong>Google Fonts</strong> (only if enabled in Cookie settings), which receives your IP address when fonts are requested.</li>
-            <li><strong>External image hosts</strong> when a recipe displays a photo from its original dataset source.</li>
-            <li><strong>Grocery search links</strong> (such as Instacart, Amazon, Walmart, or Google Shopping), which only open when you click them. Forage does not run those retailers’ tracking scripts.</li>
+            <li><strong>External image hosts</strong> (<code>www.themealdb.com</code> and <code>img.sndimg.com</code>) when a recipe displays a photo from its original dataset source.</li>
+            <li><strong>Grocery search links</strong> (Instacart and Amazon), which only open when you click them. Forage does not load those retailers’ scripts or run their trackers.</li>
+            <li><strong>AI agents you authorize</strong> (optional, such as Claude or ChatGPT), only if you connect them via OAuth 2.1 on <code>/oauth/consent</code>.</li>
             <li><strong>Your browser’s speech provider</strong> (only if you turn on Voice commands in Cook Mode), which handles speech-to-text recognition according to your browser vendor’s privacy policy.</li>
           </ul>
         </Section>
@@ -129,7 +143,8 @@ export default function PrivacyPage({ user = null }) {
             from <strong>Profile → Delete account</strong> by typing your email address to confirm.
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
-            <li><strong>Immediate deletion from the live app:</strong> deleting your account permanently removes your user account and all linked data (fridge, pantry staples, saved recipes, shopping ticks, meal plans, and cooking history) immediately from Forage’s active database, and clears offline data stored in that browser.</li>
+            <li><strong>Immediate deletion from the live app:</strong> deleting your account permanently removes your user account and all linked data (profile, fridge, pantry staples, saved recipes, shopping ticks, meal plans, and cooking history) immediately from Forage’s active database, and clears offline data stored in that browser.</li>
+            <li><strong>Recipe problem reports:</strong> any recipe issue reports you submitted have your account ID and anti-spam IP hash cleared immediately upon account deletion, leaving only the anonymous recipe feedback.</li>
             <li><strong>Temporary backup and legal retention:</strong> automated encrypted backups and infrastructure logs kept by our hosting providers (Supabase and Vercel) may retain residual copies for a limited period — typically <strong>up to 30 days</strong>, depending on the provider’s backup schedule — before they are automatically overwritten or deleted. Limited records may be kept longer only when required by law, to investigate security incidents, or to resolve disputes.</li>
             <li><strong>Other devices:</strong> if you are signed in on another phone or computer, sign out or clear browser storage on that device to remove any saved local copy.</li>
           </ul>

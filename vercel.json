@@ -1,4 +1,7 @@
 {
+  "functions": {
+    "api/*.js": { "maxDuration": 15 }
+  },
   "rewrites": [
     { "source": "/.well-known/oauth-protected-resource", "destination": "/api/oauth-protected-resource" },
     { "source": "/.well-known/oauth-protected-resource/api/mcp", "destination": "/api/oauth-protected-resource" },
