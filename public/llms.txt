@@ -1,0 +1,25 @@
+# Forage
+
+> Fridge-to-table recipe PWA that turns what is already in your fridge into step-by-step meals — free, no ads, offline fridge tracking, hands-free Cook Mode, meal planning, and a remote MCP server for AI agents.
+
+Forage tracks ingredients (with quantities, units, categories, optional expiry dates, and always-on-hand pantry staples), matches them against a self-hosted database of 850+ verified recipes vetted from 522k+ source recipes (TheMealDB, Food.com, and 50 original Iranian dishes), deducts what you used with unit conversion when you cook, and builds a live shopping list from saved and planned meals.
+
+Diet tags are automatic — check ingredient labels if you have an allergy. Recipe problem reports work in-app without needing an account or GitHub.
+
+## Pages
+
+- [Forage](https://forages.cv): Landing page with a live, no-signup interactive demo and core web app (installable PWA, offline fridge & pantry editing).
+- [Sign in / Create account](https://forages.cv/login): Email/password or Google Sign-In to save your fridge, pantry staples, meal plans, saved recipes, and cooking history.
+- [Privacy policy](https://forages.cv/privacy): Plain-language summary of what Forage stores, browser storage keys, Cook Mode audio/microphone handling, OAuth 2.1 MCP access, third-party services, and immediate account deletion.
+- [Sitemap](https://forages.cv/sitemap.xml): Index of public pages and shareable recipe links (`/r/:id`).
+- [Robots](https://forages.cv/robots.txt): Crawler rules for `forages.cv`.
+
+## Endpoints & Developer Resources
+
+- [Remote MCP Server](https://forages.cv/api/mcp): Stateless Streamable HTTP Model Context Protocol server (`POST /api/mcp`) authenticated via Supabase Auth / OAuth 2.1 Bearer JWT with per-user Postgres Row Level Security (RLS). Exposes six tools: `get_fridge`, `add_fridge_items`, `find_recipes`, `get_recipe`, `mark_cooked`, and `get_shopping_list`.
+- [OAuth Protected Resource Metadata](https://forages.cv/.well-known/oauth-protected-resource/api/mcp): RFC 9728 metadata pointing MCP clients to Supabase Auth.
+- [Source code](https://github.com/ParsaHosseinpour/forage): Open-source React + Vite + Supabase + Vercel repository, setup guide, SQL migrations, and tests.
+
+## Optional
+
+- [Forage README](https://github.com/ParsaHosseinpour/forage#readme): Full feature overview, architecture, self-hosting steps, and roadmap.

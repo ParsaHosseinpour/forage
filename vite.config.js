@@ -42,6 +42,7 @@ export default defineConfig({
         globIgnores: ['google266b18e530018546.html'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [
+          /^\/llms\.txt$/,
           /^\/sitemap\.xml$/,
           /^\/robots\.txt$/,
           /^\/google266b18e530018546\.html$/,
