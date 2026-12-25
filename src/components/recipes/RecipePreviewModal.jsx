@@ -3,18 +3,13 @@ import { X, Clock, Users, Loader2 } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import BuyIngredientsButton from '../ui/BuyIngredientsButton'
 import { useDialog } from '../../hooks/useDialog'
+import { formatFraction } from '../../lib/unitNorm'
 
-// ── Fraction formatter (same logic as RecipeDetail/ServingsScaler) ────────────
+// ── Fraction formatter (shared with displayQty / formatQty) ──────────────────
 
 function toFraction(n) {
-  if (n == null || isNaN(n)) return ''
-  if (Number.isInteger(n)) return String(n)
-  const frac = { 0.25: '¼', 0.5: '½', 0.75: '¾', 0.333: '⅓', 0.667: '⅔', 0.125: '⅛' }
-  const whole = Math.floor(n)
-  const dec   = parseFloat((n - whole).toFixed(3))
-  const f     = frac[dec]
-  if (!f) return parseFloat(n.toFixed(1)).toString()
-  return whole > 0 ? `${whole}${f}` : f
+  if (n == null || Number.isNaN(n)) return ''
+  return formatFraction(n)
 }
 
 function scaledDisplay(ing, multiplier) {

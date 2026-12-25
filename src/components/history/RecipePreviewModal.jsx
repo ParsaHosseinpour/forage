@@ -3,23 +3,14 @@ import { X, Clock, Users, ExternalLink, CheckCircle2, ShoppingCart, Loader2 } fr
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { getMissingTier } from '../../lib/recipeUtils'
 import { useDialog } from '../../hooks/useDialog'
+import { formatFraction } from '../../lib/unitNorm'
 
-// Fraction formatter (same logic as RecipeDetail)
-const FRACTIONS = [
-  [3, 4, '3/4'], [2, 3, '2/3'], [1, 2, '1/2'],
-  [1, 3, '1/3'], [1, 4, '1/4'], [1, 8, '1/8'],
-]
+// Fraction formatter (shared with displayQty / formatQty)
 const DISCRETE = new Set(['piece','pieces','','egg','eggs','slice','slices','clove','cloves','bunch','bunches','can','cans'])
 
 function toFraction(n) {
   if (!n || n === 0) return '0'
-  const whole = Math.floor(n)
-  const rem   = n - whole
-  if (rem < 0.05) return String(whole)
-  for (const [num, den, label] of FRACTIONS) {
-    if (Math.abs(rem - num / den) < 0.08) return whole > 0 ? `${whole} ${label}` : label
-  }
-  return parseFloat(n.toFixed(1)).toString()
+  return formatFraction(n)
 }
 
 function fmtQty(amount, unit) {

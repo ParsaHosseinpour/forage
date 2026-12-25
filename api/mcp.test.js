@@ -976,6 +976,44 @@ describe('Dec 25 bug-report regressions', () => {
     expect(tpItems[0].name).toBe('tomato paste')
     expect(tpItems[0].display).toBe('1 can + 1 tbsp')
   })
+
+  it('keeps ¼ and ⅛ fractions exact in get_recipe and get_shopping_list', async () => {
+    const supabase = createMockSupabase({
+      recipes: [{
+        id: 2001,
+        title: 'Herb Gratin',
+        servings: 4,
+        quality_score: 2,
+        ingredient_lines: [
+          '1/4 cup parmesan cheese',
+          '1/4 tsp tarragon',
+          '1/8 tsp cayenne pepper',
+        ],
+      }],
+      saved: [{
+        user_id: USER.id,
+        recipe_id: 2001,
+        recipe_json: {
+          id: 2001,
+          title: 'Herb Gratin',
+          extendedIngredients: [
+            { name: 'parmesan cheese', original: '1/4 cup parmesan cheese', amount: 0.25, unit: 'cup' },
+            { name: 'tarragon', original: '1/4 tsp tarragon', amount: 0.25, unit: 'tsp' },
+            { name: 'cayenne pepper', original: '1/8 tsp cayenne pepper', amount: 0.125, unit: 'tsp' },
+          ],
+        },
+      }],
+    })
+    const tools = createToolHandlers({ supabase, user: USER })
+
+    const rec = JSON.parse((await tools.get_recipe({ recipe_id: 2001 })).content[0].text)
+    expect(rec.missing.find((i) => i.name === 'parmesan cheese').display).toBe('¼ cup parmesan cheese')
+    expect(rec.missing.find((i) => i.name === 'tarragon').display).toBe('¼ tsp tarragon')
+    expect(rec.missing.find((i) => i.name === 'cayenne pepper').display).toBe('⅛ tsp cayenne pepper')
+
+    const list = JSON.parse((await tools.get_shopping_list({ weeks: 2 })).content[0].text)
+    expect(list.items.find((i) => i.name === 'parmesan cheese').display).toBe('¼ cup')
+    expect(list.items.find((i) => i.name === 'tarragon').display).toBe('¼ tsp')
+    expect(list.items.find((i) => i.name === 'cayenne pepper').display).toBe('⅛ tsp')
+  })
 })
-
-

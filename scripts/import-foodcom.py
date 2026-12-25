@@ -710,6 +710,74 @@ REJECTION_COUNTS = {
 }
 
 
+# ─── Trailing contributor signature / attribution stripper ──────────────────
+
+_US_STATES_RE = (
+    r'AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|'
+    r'MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY'
+)
+_COUNTRIES_RE = (
+    r'New Zealand|Australia|Canada|United Kingdom|England|Scotland|Wales|'
+    r'Ireland|United States|USA|U\.S\.A\.|UK|U\.K\.'
+)
+_SIGNATURE_PATTERNS = (
+    # Trailing Meal-Master / MasterCook / export banners
+    re.compile(r'\s*(?:MMMMM+[-–—\s]*)+(?:Recipe via Meal-Master.*)?\.?\s*$', re.IGNORECASE),
+    re.compile(r'\s*MMMMM+\.?\s*$', re.IGNORECASE),
+    re.compile(r'\s*MasterCook\s+Formatted\s+by\b.*$', re.IGNORECASE),
+    re.compile(r'\s*Typos\s+by\s+[A-Z][a-z]+(?:\s+[A-Z][a-z.]+){0,3}\.?\s*$'),
+    # Trailing asterisk separators & "Cheers, Name ..." sign-offs
+    re.compile(
+        r'\s*(?:\*{3,}\s*)?(?:cheers|warm regards|best regards|happy cooking),?\s+'
+        r'[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3}(?:[.,]\s+[A-Za-z][A-Za-z.\s]{1,40}){0,3}\.?\s*$',
+        re.IGNORECASE,
+    ),
+    # Trailing contest / location contributor byline:
+    # e.g. "Kelli McEldonny, Grove, OK District Vl , Division I."
+    re.compile(
+        rf'\s+[A-Z][A-Za-z\'-]+(?:\s+[A-Z][A-Za-z\'-]+){{1,2}},\s+[A-Z][A-Za-z\'-]+(?:[.\s]+[A-Z][A-Za-z\'-]+)?,?\s+'
+        rf'(?:{_US_STATES_RE})(?:\s*,?\s*District\s+[A-Za-z0-9]+(?:\s*,?\s*Division\s+[A-Za-z0-9]+)?)?\.?\s*$'
+    ),
+    # Trailing international contributor byline:
+    # e.g. "Doreen Randal, Wanganui. New Zealand."
+    re.compile(
+        rf'\s+[A-Z][A-Za-z\'-]+(?:\s+[A-Z][A-Za-z\'-]+){{1,2}},\s+[A-Z][A-Za-z\'-]+(?:\s+[A-Z][A-Za-z\'-]+)?[.,]\s+'
+        rf'(?:{_COUNTRIES_RE})\.?\s*$'
+    ),
+    # Trailing reprint / cookbook / brand attributions
+    re.compile(r'\s*Recipe\s+may\s+be\s+reprinted\s+courtesy\s+of\b[^.]*\.?\s*$', re.IGNORECASE),
+    re.compile(r'\s*Courtesy\s+of\s+(?:the\s+)?[A-Z][A-Za-z0-9\'\s&-]{2,40}\.?\s*$'),
+    re.compile(r'\s*The\s+above\s+recipe\s+is\s+from\b.*$', re.IGNORECASE),
+    re.compile(r'\s*From\s+The\s+[A-Z][A-Za-z\s]{2,40}"[^"]{2,40}"\s*$'),
+    # Trailing decorative divider left after stripping markers
+    re.compile(r'\s*(?:-\s*){4,}\s*$'),
+    re.compile(r'\s*\*{3,}\s*$'),
+)
+# "Servings: 4 Ian Rice (Yorkshireman)" -> "Servings: 4."
+_SERVINGS_BYLINE_RE = re.compile(
+    r'(\bServings:\s*\d+)\s+[A-Z][a-z]+\s+[A-Z][a-z]+\s*\([^)]{2,30}\)\s*$'
+)
+
+
+def clean_instructions(text):
+    """Strip trailing Food.com contributor signatures and export banners while
+    preserving genuine cooking steps and yield lines."""
+    if not text:
+        return ''
+    out = re.sub(r'\s+', ' ', text).strip()
+    for _ in range(5):
+        prev = out
+        out = _SERVINGS_BYLINE_RE.sub(r'\1.', out)
+        for pat in _SIGNATURE_PATTERNS:
+            out = pat.sub('', out).strip()
+        # Clean stray double dashes right before an already-stripped NOTES block?
+        # Leave NOTES content intact; only collapse whitespace.
+        out = re.sub(r'\s+', ' ', out).strip()
+        if out == prev:
+            break
+    return out
+
+
 def transform_row(row):
     quantities = parse_r_vector(row.get('RecipeIngredientQuantities'))
     parts = parse_r_vector(row.get('RecipeIngredientParts'))
@@ -722,7 +790,7 @@ def transform_row(row):
         return None  # filtered: too few ingredients to be a usable recipe
 
     instructions_list = parse_r_vector(row.get('RecipeInstructions'))
-    instructions_text = ' '.join(instructions_list).strip()
+    instructions_text = clean_instructions(' '.join(instructions_list))
 
     if len(instructions_text) < MIN_INSTRUCTION_CHARS:
         REJECTION_COUNTS['short_instructions'] += 1

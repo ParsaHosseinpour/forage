@@ -3,7 +3,7 @@ import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, 
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { ingredientMatches } from '../../lib/recipeDb'
 import { getMissingTier } from '../../lib/recipeUtils'
-import { displayQty } from '../../lib/unitNorm'
+import { displayQty, formatFraction } from '../../lib/unitNorm'
 import { copyToClipboard } from '../../lib/shoppingLinks'
 import Button from '../ui/Button'
 import SaveButton from './SaveButton'
@@ -26,22 +26,9 @@ function NutrientPill({ label, value }) {
 const DISCRETE_UNITS = new Set(['piece', 'pieces', '', 'egg', 'eggs', 'slice', 'slices',
   'clove', 'cloves', 'bunch', 'bunches', 'can', 'cans', 'rasher', 'rashers'])
 
-const FRACTIONS = [
-  [1, 1, '1'], [3, 4, '3/4'], [2, 3, '2/3'],
-  [1, 2, '1/2'], [1, 3, '1/3'], [1, 4, '1/4'], [1, 8, '1/8'],
-]
-
 function toFraction(n) {
   if (n === 0) return '0'
-  const whole = Math.floor(n)
-  const rem   = n - whole
-  if (rem < 0.05) return whole > 0 ? String(whole) : ''
-  for (const [num, den, label] of FRACTIONS) {
-    if (Math.abs(rem - num / den) < 0.08) {
-      return whole > 0 ? `${whole} ${label}` : label
-    }
-  }
-  return parseFloat(n.toFixed(1)).toString()
+  return formatFraction(n)
 }
 
 /** Scale an ingredient's display quantity by `multiplier`, return formatted string */

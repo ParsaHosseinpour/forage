@@ -50,16 +50,16 @@ export function fromBaseUnit(amount, baseUnit) {
   const a = Number(amount) || 0
 
   if (u === 'g') {
-    if (a >= 1000) return { amount: round(a / 1000), unit: 'kg' }
-    return { amount: round(a), unit: 'g' }
+    if (a >= 1000) return { amount: round(a / 1000, 2), unit: 'kg' }
+    return { amount: round(a, 1), unit: 'g' }
   }
   if (u === 'ml') {
-    if (a >= 1000) return { amount: round(a / 1000), unit: 'L' }
-    if (a >= 240) return { amount: round(a / 240, 1), unit: 'cup' }
-    if (a >= 15)  return { amount: round(a / 15,  1), unit: 'tbsp' }
-    return { amount: round(a), unit: 'ml' }
+    if (a >= 1000) return { amount: round(a / 1000, 2), unit: 'L' }
+    if (a >= 240)  return { amount: round(a / 240, 2),  unit: 'cup' }
+    if (a >= 15)   return { amount: round(a / 15, 2),   unit: 'tbsp' }
+    return { amount: round(a, 1), unit: 'ml' }
   }
-  return { amount: round(a), unit: baseUnit }
+  return { amount: round(a, 3), unit: baseUnit }
 }
 
 function round(n, decimals = 1) {
@@ -70,42 +70,61 @@ function round(n, decimals = 1) {
 // ─── Display helper ───────────────────────────────────────────────────────────
 
 // Common cooking-fraction lookup — matches the decimal remainder of a
-// quantity to its readable fraction form. Kept intentionally small:
-// these are the fractions that actually occur in recipe measurements.
+// quantity to its closest readable Unicode fraction. Tolerance is kept
+// tight (0.02) so genuine decimals like 0.3 or 0.7 stay decimals instead
+// of snapping to ⅓ or ⅔, while stored 3-decimal values (0.333, 0.667,
+// 0.25, 0.125, 0.375, 0.625, 0.75, 0.875) match accurately.
 const _DISPLAY_FRACTIONS = [
-  [3, 4, '¾'], [2, 3, '⅔'], [1, 2, '½'], [1, 3, '⅓'], [1, 4, '¼'], [1, 8, '⅛'],
+  [7, 8, '⅞'], [3, 4, '¾'], [2, 3, '⅔'], [5, 8, '⅝'],
+  [1, 2, '½'], [3, 8, '⅜'], [1, 3, '⅓'], [1, 4, '¼'], [1, 8, '⅛'],
 ]
+const _METRIC_UNITS = new Set(['g', 'ml'])
 
 /**
- * Format a number for display, converting common decimal fractions
- * (0.5, 0.25, 0.75...) into readable Unicode fractions (½, ¼, ¾...)
- * instead of showing raw decimals like "0.5 tsp" or "1.5 cup".
- *
- * This was previously only applied to unit-less quantities (via a local
- * toFraction() in RecipeDetail.jsx) — displayQty(), which handles the
- * far more common case of a quantity WITH a unit (tsp, tbsp, cup), had
- * no fraction formatting at all and just returned the raw rounded
- * decimal, producing "0.5 tsp black pepper" instead of "½ tsp black
- * pepper".
+ * Format a number for display, converting common cooking fractions
+ * (0.25, 0.125, 0.333, 0.5, 0.667, 0.75, ...) into readable Unicode
+ * fractions (¼, ⅛, ⅓, ½, ⅔, ¾, ...) instead of rounding them into
+ * misleading decimals like "0.3 cup" or mis-matching 0.25 as "⅓".
  */
-function formatFraction(n) {
-  const whole = Math.floor(n)
-  const rem   = n - whole
-  if (rem < 0.05) return whole > 0 ? String(whole) : '0'
+export function formatFraction(n) {
+  if (n == null || Number.isNaN(Number(n))) return ''
+  const numVal = Number(n)
+  if (numVal === 0) return '0'
+  const sign = numVal < 0 ? '-' : ''
+  const abs = Math.abs(numVal)
+  const whole = Math.floor(abs)
+  const rem = abs - whole
+
+  if (rem >= 0.98) return `${sign}${whole + 1}`
+  if (rem <= 0.02) {
+    if (whole > 0) return `${sign}${whole}`
+    return `${sign}${parseFloat(abs.toFixed(2))}`
+  }
+
+  let bestLabel = null
+  let bestDiff = Infinity
   for (const [num, den, label] of _DISPLAY_FRACTIONS) {
-    if (Math.abs(rem - num / den) < 0.06) {
-      return whole > 0 ? `${whole} ${label}` : label
+    const diff = Math.abs(rem - num / den)
+    if (diff < bestDiff) {
+      bestDiff = diff
+      bestLabel = label
     }
   }
-  // No clean fraction match — fall back to a rounded decimal
-  return whole > 0 ? String(n) : String(n)
+  if (bestLabel && bestDiff <= 0.02) {
+    return `${sign}${whole > 0 ? `${whole} ${bestLabel}` : bestLabel}`
+  }
+
+  // No clean fraction match — fall back to a compact decimal
+  return `${sign}${parseFloat(abs.toFixed(2))}`
 }
 
-/** "500 g", "1½ kg", "2 cups", "½ tsp" */
+/** "500 g", "1 ½ kg", "2 cup", "¼ tsp", "⅛ tsp" */
 export function displayQty(amount, unit) {
   if (amount == null || amount === '') return ''
   const { amount: a, unit: u } = fromBaseUnit(Number(amount), unit)
-  const formatted = formatFraction(a)
+  const formatted = _METRIC_UNITS.has((u || '').toLowerCase())
+    ? String(parseFloat(a.toFixed(1)))
+    : formatFraction(a)
   return u ? `${formatted} ${u}` : formatted
 }
 

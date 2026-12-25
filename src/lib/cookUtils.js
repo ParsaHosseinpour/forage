@@ -1,5 +1,6 @@
 import { parseIngredientLine, NON_NUMERIC_UNITS } from './recipeParsing.js'
 import { ingredientMatches, findBestFridgeMatch, findAllFridgeMatches } from './ingredientMatch.js'
+import { formatFraction } from './unitNorm.js'
 
 /**
  * Forage — Cook It deduction utilities.
@@ -526,11 +527,17 @@ export function buildDeductionPlan(
   return plan
 }
 
+const _METRIC_UNITS = new Set(['g', 'ml'])
+
 /** Format a quantity + unit nicely for display */
 export function formatQty(amount, unit) {
   if (amount == null) return ''
-  const n = Number.isInteger(amount) ? amount : parseFloat(amount.toFixed(1))
-  return unit ? `${n} ${unit}` : String(n)
+  const num = Number(amount)
+  const u = (unit || '').trim()
+  const formatted = _METRIC_UNITS.has(u.toLowerCase())
+    ? String(Number.isInteger(num) ? num : parseFloat(num.toFixed(1)))
+    : formatFraction(num)
+  return u ? `${formatted} ${u}` : formatted
 }
 
 /**
