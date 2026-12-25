@@ -1,0 +1,658 @@
+import { z } from 'zod'
+import { planAdd } from '../../src/lib/fridgePlan.js'
+import { parseBulkIngredients, detectCategory } from '../../src/lib/ingredientParser.js'
+import { buildDeductionPlan } from '../../src/lib/cookUtils.js'
+import { expiryInfo, getExpiringItems } from '../../src/lib/expiry.js'
+import { normalizeIngredient } from '../../src/lib/ingredientNormalize.js'
+import { weightedMatchPct } from '../../src/lib/recipeUtils.js'
+import {
+  PUBLIC_RECIPE_BASE_URL,
+  dbRowToRecipe,
+  hasValidImage,
+  sortRecipes,
+  scaleIngredient,
+  toRecipeSummary,
+  getMondayIso,
+  shiftIsoDate,
+} from './recipeHelpers.js'
+
+const CATEGORY_VALUES = ['produce', 'protein', 'dairy', 'grains', 'pantry', 'frozen', 'other']
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+const isoDateSchema = z
+  .string()
+  .regex(ISO_DATE_RE, 'Use ISO date format YYYY-MM-DD (for example 2026-12-30).')
+
+const recipeIdSchema = z.union([
+  z.number().int().positive(),
+  z.string().regex(/^\d+$/, 'Recipe ID must be a positive integer.').transform(Number),
+])
+
+const structuredItemSchema = z.object({
+  name: z.string().trim().min(1, 'Ingredient name is required.').max(120),
+  quantity: z.number().positive().max(100_000).nullable().optional(),
+  unit: z.string().trim().max(30).optional(),
+  category: z.enum(CATEGORY_VALUES).optional(),
+  expires_at: isoDateSchema.nullable().optional(),
+  expires_on: isoDateSchema.nullable().optional(),
+})
+
+function okResult(payload) {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+  }
+}
+
+function errorResult(message, details) {
+  const payload = details ? { error: message, details } : { error: message }
+  return {
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+  }
+}
+
+async function fetchUserKitchen(supabase, userId) {
+  const [fridgeRes, profileRes] = await Promise.all([
+    supabase
+      .from('fridge_items')
+      .select('id, name, quantity, unit, category, expires_on, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('profiles')
+      .select('pantry_staples')
+      .eq('id', userId)
+      .maybeSingle(),
+  ])
+
+  if (fridgeRes.error) {
+    throw new Error(`Could not load fridge: ${fridgeRes.error.message}`)
+  }
+  if (profileRes.error) {
+    throw new Error(`Could not load pantry staples: ${profileRes.error.message}`)
+  }
+
+  const fridgeItems = fridgeRes.data ?? []
+  const rawStaples = profileRes.data?.pantry_staples
+  const pantryStaples = Array.isArray(rawStaples) ? rawStaples.filter(Boolean).map(String) : []
+  return { fridgeItems, pantryStaples }
+}
+
+function formatFridgeRow(row) {
+  const info = row.expires_on ? expiryInfo(row.expires_on) : null
+  return {
+    id: row.id,
+    name: row.name,
+    quantity: row.quantity != null ? Number(row.quantity) : null,
+    unit: row.unit || '',
+    category: row.category || 'other',
+    expires_on: row.expires_on || null,
+    expiry_status: info ? info.status : null,
+    expiry_label: info ? info.label : null,
+  }
+}
+
+/**
+ * Pure handler factory scoped to a single authenticated request's RLS client.
+ * Exported directly so unit tests can exercise every tool without network overhead.
+ */
+export function createToolHandlers({ supabase, user }) {
+  const userId = user.id
+
+  return {
+    async get_fridge() {
+      try {
+        const { fridgeItems, pantryStaples } = await fetchUserKitchen(supabase, userId)
+        const expiring = getExpiringItems(fridgeItems).map(formatFridgeRow)
+        return okResult({
+          count: fridgeItems.length,
+          items: fridgeItems.map(formatFridgeRow),
+          expiring_soon: expiring,
+          pantry_staples: pantryStaples,
+        })
+      } catch (err) {
+        return errorResult(err.message)
+      }
+    },
+
+    async add_fridge_items({ items = [], text } = {}) {
+      const incoming = []
+
+      if (typeof text === 'string' && text.trim().length > 0) {
+        for (const parsed of parseBulkIngredients(text)) {
+          incoming.push({
+            name: parsed.name,
+            quantity: parsed.quantity,
+            unit: parsed.unit || '',
+            category: detectCategory(parsed.name),
+            expires_on: null,
+          })
+        }
+      }
+
+      for (const item of items) {
+        const expiry = item.expires_on ?? item.expires_at ?? null
+        incoming.push({
+          name: item.name,
+          quantity: item.quantity ?? null,
+          unit: item.unit ?? '',
+          category: item.category || detectCategory(item.name),
+          expires_on: expiry,
+        })
+      }
+
+      if (incoming.length === 0) {
+        return errorResult('Provide at least one structured item in `items` or messy text in `text`.')
+      }
+
+      try {
+        const { fridgeItems } = await fetchUserKitchen(supabase, userId)
+        const working = fridgeItems.map((r) => ({ ...r }))
+        const added = []
+        const merged = []
+
+        for (const candidate of incoming) {
+          const plan = planAdd(candidate, working)
+
+          if (plan.kind === 'merge') {
+            const { data, error } = await supabase
+              .from('fridge_items')
+              .update(plan.patch)
+              .eq('id', plan.id)
+              .select('id, name, quantity, unit, category, expires_on, created_at')
+              .single()
+            if (error) {
+              return errorResult(`Could not update "${candidate.name}": ${error.message}`)
+            }
+            const idx = working.findIndex((w) => w.id === plan.id)
+            if (idx >= 0) working[idx] = data
+            merged.push(formatFridgeRow(data))
+          } else {
+            const insertPayload = {
+              user_id: userId,
+              name: plan.row.name,
+              quantity: plan.row.quantity,
+              unit: plan.row.unit,
+              category: plan.row.category,
+              ...(plan.row.expires_on ? { expires_on: plan.row.expires_on } : {}),
+            }
+            const { data, error } = await supabase
+              .from('fridge_items')
+              .insert([insertPayload])
+              .select('id, name, quantity, unit, category, expires_on, created_at')
+              .single()
+            if (error) {
+              return errorResult(`Could not add "${candidate.name}": ${error.message}`)
+            }
+            working.unshift(data)
+            added.push(formatFridgeRow(data))
+          }
+        }
+
+        return okResult({
+          total_processed: incoming.length,
+          added_count: added.length,
+          merged_count: merged.length,
+          added,
+          merged,
+        })
+      } catch (err) {
+        return errorResult(err.message)
+      }
+    },
+
+    async find_recipes({ query, cuisine, diet, max_time, sort = 'best_match', servings, limit = 12, offset = 0 } = {}) {
+      try {
+        const { fridgeItems, pantryStaples } = await fetchUserKitchen(supabase, userId)
+        const searchNames = [...fridgeItems.map((i) => i.name), ...pantryStaples]
+        const pIngredients = [...new Set(searchNames.map((n) => normalizeIngredient(String(n).trim())).filter(Boolean))]
+
+        const pQuery = query ? String(query).trim() : null
+        const pCuisine = cuisine ? String(cuisine).trim() : null
+        const pDiet = diet ? String(diet).trim().toLowerCase() : null
+
+        // Over-fetch slightly when filtering max_time client-side (TheMealDB often has null cook_time).
+        const rpcLimit = max_time ? Math.min(limit * 3, 60) : limit
+        const { data, error } = await supabase.rpc('search_by_ingredients', {
+          p_ingredients: pIngredients,
+          p_limit: rpcLimit,
+          p_diet: pDiet,
+          p_offset: offset,
+          p_query: pQuery,
+          p_cuisine: pCuisine,
+        })
+
+        if (error) {
+          return errorResult(`Recipe search failed: ${error.message}`)
+        }
+
+        let recipes = (data ?? [])
+          .filter((row) => hasValidImage(row.image_url))
+          .map((row) => dbRowToRecipe(row, searchNames))
+
+        if (max_time) {
+          recipes = recipes.filter((r) => (r.readyInMinutes ?? 999) <= max_time)
+        }
+
+        const sorted = sortRecipes(recipes, sort).slice(0, limit)
+
+        return okResult({
+          count: sorted.length,
+          offset,
+          has_more: (data ?? []).length >= rpcLimit,
+          fridge_count: fridgeItems.length,
+          pantry_staple_count: pantryStaples.length,
+          recipes: sorted.map((r) => toRecipeSummary(r, servings)),
+        })
+      } catch (err) {
+        return errorResult(err.message)
+      }
+    },
+
+    async get_recipe({ recipe_id, servings } = {}) {
+      try {
+        const id = Number(recipe_id)
+        const [{ data: row, error }, kitchen] = await Promise.all([
+          supabase.from('recipes').select('*').eq('id', id).maybeSingle(),
+          fetchUserKitchen(supabase, userId),
+        ])
+
+        if (error) {
+          return errorResult(`Could not load recipe: ${error.message}`)
+        }
+        if (!row) {
+          return errorResult(`Recipe ${id} was not found.`)
+        }
+
+        const searchNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples]
+        const recipe = dbRowToRecipe(row, searchNames)
+        const baseServings = recipe.servings || 4
+        const targetServings = servings || baseServings
+        const multiplier = targetServings / baseServings
+
+        const have = recipe.usedIngredients.map((i) => scaleIngredient(i, multiplier))
+        const missing = recipe.missedIngredients.map((i) => scaleIngredient(i, multiplier))
+        const steps = recipe.analyzedInstructions?.[0]?.steps ?? []
+
+        return okResult({
+          id: recipe.id,
+          title: recipe.title,
+          url: `${PUBLIC_RECIPE_BASE_URL}/${recipe.id}`,
+          cuisine: recipe.cuisine,
+          diets: recipe.diets,
+          ready_in_minutes: recipe.readyInMinutes,
+          servings: targetServings,
+          base_servings: baseServings,
+          match_pct: weightedMatchPct(recipe.usedIngredients, recipe.missedIngredients),
+          have,
+          missing,
+          instructions: steps,
+          nutrition: recipe.nutrition,
+          image_url: recipe.image,
+          source_url: recipe.sourceUrl,
+        })
+      } catch (err) {
+        return errorResult(err.message)
+      }
+    },
+
+    async mark_cooked({ recipe_id, servings, meal_type, dry_run = false } = {}) {
+      try {
+        const id = Number(recipe_id)
+        const [{ data: row, error }, kitchen] = await Promise.all([
+          supabase.from('recipes').select('*').eq('id', id).maybeSingle(),
+          fetchUserKitchen(supabase, userId),
+        ])
+
+        if (error) {
+          return errorResult(`Could not load recipe: ${error.message}`)
+        }
+        if (!row) {
+          return errorResult(`Recipe ${id} was not found.`)
+        }
+
+        const searchNames = [...kitchen.fridgeItems.map((i) => i.name), ...kitchen.pantryStaples]
+        const recipe = dbRowToRecipe(row, searchNames)
+        const baseServings = recipe.servings || 4
+        const targetServings = servings || baseServings
+        const multiplier = targetServings / baseServings
+
+        const scaledIngredients = (recipe.extendedIngredients ?? []).map((ing) =>
+          ing.amount == null ? ing : { ...ing, amount: ing.amount * multiplier },
+        )
+
+        const plan = buildDeductionPlan(scaledIngredients, kitchen.fridgeItems, kitchen.pantryStaples)
+        const deductions = []
+        const skipped = []
+
+        for (const item of plan) {
+          if (item.willDelete) {
+            if (!dry_run) {
+              const { error: delErr } = await supabase
+                .from('fridge_items')
+                .delete()
+                .eq('id', item.fridgeItem.id)
+              if (delErr) {
+                return errorResult(`Failed to remove "${item.fridgeItem.name}": ${delErr.message}`)
+              }
+            }
+            deductions.push({
+              ingredient: item.fridgeItem.name,
+              action: 'deleted',
+              previous_quantity: item.fridgeItem.quantity != null ? Number(item.fridgeItem.quantity) : null,
+              deducted_quantity: item.deductedQty,
+              remaining_quantity: 0,
+              unit: item.fridgeItem.unit || '',
+              estimated: item.isEstimated,
+            })
+          } else if (item.canCompute) {
+            const nextQty = Math.round(item.remaining * 100) / 100
+            if (!dry_run) {
+              const { error: updErr } = await supabase
+                .from('fridge_items')
+                .update({ quantity: nextQty })
+                .eq('id', item.fridgeItem.id)
+              if (updErr) {
+                return errorResult(`Failed to update "${item.fridgeItem.name}": ${updErr.message}`)
+              }
+            }
+            deductions.push({
+              ingredient: item.fridgeItem.name,
+              action: 'updated',
+              previous_quantity: item.fridgeItem.quantity != null ? Number(item.fridgeItem.quantity) : null,
+              deducted_quantity: item.deductedQty,
+              remaining_quantity: nextQty,
+              unit: item.fridgeItem.unit || '',
+              estimated: item.isEstimated,
+            })
+          } else {
+            skipped.push({
+              ingredient: item.fridgeItem.name,
+              reason: 'incompatible_or_missing_units',
+              fridge_quantity: item.fridgeItem.quantity != null ? Number(item.fridgeItem.quantity) : null,
+              fridge_unit: item.fridgeItem.unit || '',
+              recipe_quantity: item.recipeQty,
+            })
+          }
+        }
+
+        let historyId = null
+        if (!dry_run) {
+          const { data: historyRow, error: histErr } = await supabase
+            .from('cook_history')
+            .insert([
+              {
+                user_id: userId,
+                recipe_id: String(recipe.id),
+                recipe_json: {
+                  ...recipe,
+                  servings: targetServings,
+                  nutrition: recipe.nutrition
+                    ? {
+                        nutrients: [
+                          { name: 'Calories', amount: recipe.nutrition.calories },
+                          { name: 'Protein', amount: recipe.nutrition.protein_g },
+                          { name: 'Carbohydrates', amount: recipe.nutrition.carbs_g },
+                          { name: 'Fat', amount: recipe.nutrition.fat_g },
+                        ],
+                      }
+                    : null,
+                },
+                meal_type: meal_type ?? null,
+                calories_per_serving: recipe.nutrition?.calories ?? null,
+              },
+            ])
+            .select('id')
+            .single()
+
+          if (histErr) {
+            return errorResult(`Fridge updated, but could not log cooking history: ${histErr.message}`)
+          }
+          historyId = historyRow?.id ?? null
+        }
+
+        return okResult({
+          cooked: !dry_run,
+          dry_run,
+          recipe_id: recipe.id,
+          title: recipe.title,
+          servings: targetServings,
+          meal_type: meal_type ?? null,
+          history_id: historyId,
+          deductions,
+          skipped,
+        })
+      } catch (err) {
+        return errorResult(err.message)
+      }
+    },
+
+    async get_shopping_list({ weeks = 2, include_checked = true } = {}) {
+      try {
+        const fromWeek = getMondayIso()
+        const toWeek = shiftIsoDate(fromWeek, (weeks - 1) * 7)
+
+        const [kitchen, savedRes, planRes, checksRes] = await Promise.all([
+          fetchUserKitchen(supabase, userId),
+          supabase
+            .from('saved_recipes')
+            .select('recipe_id, recipe_json, saved_at')
+            .eq('user_id', userId)
+            .order('saved_at', { ascending: false }),
+          supabase
+            .from('meal_plan')
+            .select('id, week_start, slot_day, slot_type, recipe_id, recipe_json')
+            .eq('user_id', userId)
+            .gte('week_start', fromWeek)
+            .lte('week_start', toWeek)
+            .order('week_start')
+            .order('slot_day'),
+          supabase
+            .from('shopping_checks')
+            .select('ingredient_name')
+            .eq('user_id', userId),
+        ])
+
+        if (savedRes.error) return errorResult(`Could not load saved recipes: ${savedRes.error.message}`)
+        if (planRes.error) return errorResult(`Could not load meal plan: ${planRes.error.message}`)
+        if (checksRes.error) return errorResult(`Could not load shopping checks: ${checksRes.error.message}`)
+
+        const fridgeNames = new Set(kitchen.fridgeItems.map((i) => i.name.toLowerCase().trim()))
+        const pantryNames = new Set(kitchen.pantryStaples.map((s) => s.toLowerCase().trim()))
+        const checkedSet = new Set((checksRes.data ?? []).map((c) => c.ingredient_name.toLowerCase().trim()))
+
+        const isCovered = (name) => {
+          const n = (name || '').toLowerCase().trim()
+          if (!n) return false
+          for (const f of fridgeNames) {
+            if (f.includes(n) || n.includes(f)) return true
+          }
+          for (const p of pantryNames) {
+            if (p.includes(n) || n.includes(p)) return true
+          }
+          return false
+        }
+
+        const needMap = new Map()
+        const byRecipe = []
+
+        const addGroup = (rows, isPlanned) => {
+          for (const row of rows ?? []) {
+            const recipe = row.recipe_json ?? row
+            const baseTitle = recipe.title ?? 'Unknown recipe'
+            const label =
+              isPlanned && row.week_start
+                ? `${baseTitle} (planned ${row.slot_type || 'meal'}, week of ${row.week_start})`
+                : baseTitle
+
+            const rawIngs = recipe.extendedIngredients?.length
+              ? recipe.extendedIngredients
+              : recipe.missedIngredients ?? []
+
+            const missingForRecipe = []
+            for (const ing of rawIngs) {
+              const name = (ing.name || '').trim()
+              if (!name || isCovered(name)) continue
+              const key = name.toLowerCase()
+              const checked = checkedSet.has(key)
+              if (!include_checked && checked) continue
+
+              missingForRecipe.push({
+                name,
+                original: ing.original || name,
+                amount: ing.amount ?? null,
+                unit: ing.unit || '',
+                checked,
+              })
+
+              if (needMap.has(key)) {
+                const existing = needMap.get(key)
+                if (!existing.recipes.includes(label)) existing.recipes.push(label)
+              } else {
+                needMap.set(key, {
+                  name,
+                  original: ing.original || name,
+                  amount: ing.amount ?? null,
+                  unit: ing.unit || '',
+                  checked,
+                  recipes: [label],
+                })
+              }
+            }
+
+            if (missingForRecipe.length > 0) {
+              byRecipe.push({ recipe_id: recipe.id ?? row.recipe_id, label, items: missingForRecipe })
+            }
+          }
+        }
+
+        addGroup(savedRes.data, false)
+        addGroup(planRes.data, true)
+
+        const missing = [...needMap.values()].sort((a, b) => a.name.localeCompare(b.name))
+        return okResult({
+          weeks_covered: weeks,
+          from_week: fromWeek,
+          to_week: toWeek,
+          total_missing: missing.length,
+          checked_count: missing.filter((i) => i.checked).length,
+          items: missing,
+          by_recipe: byRecipe,
+        })
+      } catch (err) {
+        return errorResult(err.message)
+      }
+    },
+  }
+}
+
+export const TOOL_METADATA = {
+  get_fridge: {
+    title: 'Get fridge & pantry',
+    description:
+      "Return the signed-in user's current Forage fridge inventory (quantities, units, categories, optional expiry dates, and items expiring soon) plus active pantry staples.",
+    inputSchema: {},
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  add_fridge_items: {
+    title: 'Add fridge items',
+    description:
+      'Add ingredients to the user\'s Forage fridge, automatically merging duplicates and keeping earlier expiry dates. Pass structured `items` and/or raw messy `text` (Smart Paste, e.g. "500g chicken, 2 eggs, handful basil"). When the user uploads a grocery receipt or fridge photo, decode the ingredients yourself into clean structured `items` (with optional YYYY-MM-DD `expires_at` dates) and pass them here.',
+    inputSchema: {
+      items: z.array(structuredItemSchema).max(100).optional(),
+      text: z.string().max(4000).optional(),
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+
+  find_recipes: {
+    title: 'Find recipes',
+    description:
+      "Search Forage's 949 verified recipes matched and weighted against the user's current fridge and pantry staples, with optional title query, cuisine, diet, max cook time, sort order, and servings scaling.",
+    inputSchema: {
+      query: z.string().trim().max(120).optional(),
+      cuisine: z.string().trim().max(60).optional(),
+      diet: z.string().trim().max(40).optional(),
+      max_time: z.number().int().positive().max(600).optional(),
+      sort: z.enum(['best_match', 'fewest_missing', 'most_matching', 'quickest']).optional(),
+      servings: z.number().positive().max(100).optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+      offset: z.number().int().min(0).max(1000).optional(),
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  get_recipe: {
+    title: 'Get recipe details',
+    description:
+      "Fetch full details for a Forage recipe by ID: ingredients split into `have` vs. `missing` against the user's fridge and pantry staples (with importance tiers), scaled quantities, nutrition, and step-by-step instructions.",
+    inputSchema: {
+      recipe_id: recipeIdSchema,
+      servings: z.number().positive().max(100).optional(),
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  mark_cooked: {
+    title: 'Mark recipe cooked',
+    description:
+      "Run Forage's 'I cooked this' flow: deducts used ingredients from the user's fridge (deleting items reduced to 0 or below, with cross-unit weight/volume estimates) and logs the meal to cooking history. Pass `dry_run: true` first to preview deductions before mutating the fridge.",
+    inputSchema: {
+      recipe_id: recipeIdSchema,
+      servings: z.number().positive().max(100).optional(),
+      meal_type: z.enum(['breakfast', 'lunch', 'dinner', 'snack']).optional(),
+      dry_run: z.boolean().optional(),
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+
+  get_shopping_list: {
+    title: 'Get shopping list',
+    description:
+      "Return missing ingredients aggregated across the user's saved recipes and upcoming planned meals (hiding items already in the fridge or active pantry staples), including checked status.",
+    inputSchema: {
+      weeks: z.number().int().min(1).max(12).optional(),
+      include_checked: z.boolean().optional(),
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+}
+
+export function registerForageTools(server, context) {
+  const handlers = createToolHandlers(context)
+  for (const [name, meta] of Object.entries(TOOL_METADATA)) {
+    server.registerTool(name, meta, handlers[name])
+  }
+  return handlers
+}

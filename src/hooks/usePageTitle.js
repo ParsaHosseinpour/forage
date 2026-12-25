@@ -9,6 +9,7 @@ const TITLES = {
   '/history':  'History',
   '/profile':  'Profile',
   '/privacy':  'Privacy policy',
+  '/oauth/consent': 'Authorize app',
 }
 
 /** Sets the browser tab title from the current route. */

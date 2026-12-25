@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { LogOut, TriangleAlert, MessageSquare } from 'lucide-react'
+import { LogOut, TriangleAlert, MessageSquare, Copy, Check, Sparkles } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import { useToast } from '../ui/toastContext'
@@ -13,7 +13,13 @@ import { useInstallPrompt } from '../../hooks/useInstallPrompt'
 import { signOutWithGuard } from '../../lib/signOut'
 import { useCookieConsent } from '../ui/cookieConsentContext'
 import { useStoreRegion } from '../../hooks/useStoreRegion'
-import { REGIONS } from '../../lib/shoppingLinks'
+import { REGIONS, copyToClipboard } from '../../lib/shoppingLinks'
+
+const MCP_ENDPOINT = 'https://forages.cv/api/mcp'
+const MCP_EXAMPLE_PROMPTS = [
+  'Read this grocery receipt photo and add the items with likely expiry dates to my Forage fridge.',
+  'What can I cook in under 30 minutes using what’s expiring soon in my Forage fridge?',
+]
 
 function Section({ title, description, children, tone = 'default' }) {
   const danger = tone === 'danger'
@@ -149,6 +155,25 @@ export default function ProfilePage({ user }) {
     // the sign-in screen, so there is nothing more to do here.
   }
 
+  // ── MCP endpoint copy ──────────────────────────────────────────────────
+  const [mcpCopied, setMcpCopied] = useState(false)
+  const mcpTimerRef = useRef(null)
+
+  useEffect(() => () => {
+    if (mcpTimerRef.current) clearTimeout(mcpTimerRef.current)
+  }, [])
+
+  async function handleCopyMcpUrl() {
+    const ok = await copyToClipboard(MCP_ENDPOINT)
+    if (!ok) {
+      toast({ type: 'error', message: 'Could not copy URL. Please select and copy it manually.', duration: 3500 })
+      return
+    }
+    setMcpCopied(true)
+    if (mcpTimerRef.current) clearTimeout(mcpTimerRef.current)
+    mcpTimerRef.current = setTimeout(() => setMcpCopied(false), 2000)
+  }
+
   return (
     <div className="max-w-2xl mx-auto px-5 pt-8 pb-16">
       <PageHeader
@@ -280,6 +305,72 @@ export default function ProfilePage({ user }) {
             <LogOut size={16} strokeWidth={1.75} />
             Sign out
           </Button>
+        </Section>
+
+        {/* Connect AI Agent (MCP) */}
+        <Section
+          title="Connect AI Agent (MCP)"
+          description="Connect Claude, ChatGPT, or any MCP-compatible AI assistant to your private Forage fridge, recipes, and shopping list."
+        >
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="mcp-endpoint">MCP endpoint URL</Label>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <input
+                  id="mcp-endpoint"
+                  type="text"
+                  readOnly
+                  value={MCP_ENDPOINT}
+                  onFocus={(e) => e.target.select()}
+                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-[10px] border text-sm font-mono select-all"
+                  style={{
+                    background: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--ink)',
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleCopyMcpUrl}
+                  className="shrink-0"
+                >
+                  {mcpCopied ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                  {mcpCopied ? 'Copied' : 'Copy URL'}
+                </Button>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-sm font-semibold mb-2">Example prompts</p>
+              <ul className="space-y-2">
+                {MCP_EXAMPLE_PROMPTS.map((prompt) => (
+                  <li
+                    key={prompt}
+                    className="flex items-start gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-sm leading-relaxed"
+                    style={{
+                      background: 'var(--bg)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    <Sparkles
+                      size={15}
+                      strokeWidth={1.75}
+                      className="shrink-0 mt-0.5"
+                      style={{ color: 'var(--brand)' }}
+                      aria-hidden="true"
+                    />
+                    <span>&ldquo;{prompt}&rdquo;</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+              Authenticated per request with Supabase Auth / OAuth 2.1 and enforced by Row Level Security, so your agent can only access your own kitchen.
+            </p>
+          </div>
         </Section>
 
         {/* Feedback */}

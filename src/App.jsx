@@ -24,6 +24,7 @@ import { useSyncManager } from './hooks/useSyncManager'
 import { useRecipesPrefetch } from './hooks/useRecipesPrefetch'
 import LoadingScreen from './components/ui/LoadingScreen'
 import SharedRecipePage from './components/recipes/SharedRecipePage'
+import OAuthConsentPage from './components/auth/OAuthConsentPage'
 
 function ProtectedLayout({ user }) {
   usePageTitle()
@@ -81,23 +82,30 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      {user
-        ? <ProtectedLayout user={user} />
-        : (
-          <>
-          <OfflineBanner />
-          <Routes>
-            <Route path="/"        element={<LandingPage />} />
-            {/* Forgot-password flow only ever needs the request form here;
-                the actual reset UI is the passwordRecovery branch above. */}
-            <Route path="/login"   element={<AuthPage />} />
-            <Route path="/r/:id"   element={<SharedRecipePage user={null} />} />
-            <Route path="/privacy" element={<PrivacyPage />} />
-            <Route path="*"        element={<Navigate to="/login" replace />} />
-          </Routes>
-          </>
-        )
-      }
+      <Routes>
+        <Route path="/oauth/consent" element={<OAuthConsentPage user={user} />} />
+        <Route
+          path="*"
+          element={
+            user
+              ? <ProtectedLayout user={user} />
+              : (
+                <>
+                  <OfflineBanner />
+                  <Routes>
+                    <Route path="/"        element={<LandingPage />} />
+                    {/* Forgot-password flow only ever needs the request form here;
+                        the actual reset UI is the passwordRecovery branch above. */}
+                    <Route path="/login"   element={<AuthPage />} />
+                    <Route path="/r/:id"   element={<SharedRecipePage user={null} />} />
+                    <Route path="/privacy" element={<PrivacyPage />} />
+                    <Route path="*"        element={<Navigate to="/login" replace />} />
+                  </Routes>
+                </>
+              )
+          }
+        />
+      </Routes>
       <CookieBanner hasBottomNav={Boolean(user)} />
       <CookieSettingsModal />
     </BrowserRouter>

@@ -1,5 +1,5 @@
-import { sanitiseUnit, mergeQuantity, toBaseUnit } from './unitNorm'
-import { earlierExpiryDate } from './expiry'
+import { sanitiseUnit, mergeQuantity, toBaseUnit } from './unitNorm.js'
+import { earlierExpiryDate } from './expiry.js'
 
 /**
  * Decide what adding an ingredient should do, without touching the network:

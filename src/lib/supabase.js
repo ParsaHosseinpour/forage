@@ -35,13 +35,22 @@ export const signUp = (email, password) =>
 export const signIn = (email, password) =>
   supabase.auth.signInWithPassword({ email, password })
 
-export const signInWithGoogle = () =>
+export const signInWithGoogle = (redirectTo) =>
   supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: `${window.location.origin}/fridge`,
+      redirectTo: redirectTo || `${window.location.origin}/fridge`,
     },
   })
+
+export const getOAuthAuthorizationDetails = (authorizationId) =>
+  supabase.auth.oauth.getAuthorizationDetails(authorizationId)
+
+export const approveOAuthAuthorization = (authorizationId) =>
+  supabase.auth.oauth.approveAuthorization(authorizationId, { skipBrowserRedirect: true })
+
+export const denyOAuthAuthorization = (authorizationId) =>
+  supabase.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true })
 
 export const signOut = () =>
   supabase.auth.signOut()

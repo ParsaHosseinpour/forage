@@ -1,4 +1,4 @@
-import { normalizeIngredient } from './ingredientNormalize'
+import { normalizeIngredient } from './ingredientNormalize.js'
 
 /**
  * Tier-based ingredient matching.
