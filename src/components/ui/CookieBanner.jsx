@@ -1,14 +1,51 @@
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import Button from './Button'
 import { useCookieConsent } from './cookieConsentContext'
 
+const CLEARANCE_VAR = '--cookie-banner-clearance'
+
 /**
  * Unobtrusive banner shown until the visitor picks a storage preference.
- * On desktop it sits bottom-left so toasts at bottom-right never collide with it.
+ * Publishes `--cookie-banner-clearance` on `:root` so toasts always stack
+ * cleanly above the banner on both mobile and desktop viewports.
  */
 export default function CookieBanner({ hasBottomNav = false }) {
   const { consent, settingsOpen, acceptAll, rejectOptional, openSettings } = useCookieConsent()
-  if (consent !== null || settingsOpen) return null
+  const bannerRef = useRef(null)
+  const visible = consent === null && !settingsOpen
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (!visible || !bannerRef.current) {
+      root.style.setProperty(CLEARANCE_VAR, '0px')
+      return undefined
+    }
+
+    const update = () => {
+      const el = bannerRef.current
+      if (!el) return
+      const height = Math.ceil(el.getBoundingClientRect().height || 0)
+      const baseBottom = hasBottomNav ? 65 : 0
+      root.style.setProperty(CLEARANCE_VAR, `${baseBottom + height + 12}px`)
+    }
+
+    update()
+    let observer
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(update)
+      observer.observe(bannerRef.current)
+    }
+    window.addEventListener('resize', update)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+      root.style.setProperty(CLEARANCE_VAR, '0px')
+    }
+  }, [visible, hasBottomNav])
+
+  if (!visible) return null
 
   return (
     <>
@@ -17,6 +54,7 @@ export default function CookieBanner({ hasBottomNav = false }) {
         className={hasBottomNav ? 'h-28 md:h-[72px]' : 'h-32 sm:h-[72px]'}
       />
       <div
+        ref={bannerRef}
         role="region"
         aria-label="Cookie and storage choices"
         className={`fixed left-0 right-0 z-40 px-4 py-3 sm:px-6 sm:py-3.5 border-t-[2.5px] fade-in ${

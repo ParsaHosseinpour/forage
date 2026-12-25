@@ -43,7 +43,7 @@ export function ToastProvider({ children }) {
       {/* Toast container — bottom-centre on mobile, bottom-right on desktop */}
       <div
         aria-live="polite"
-        className="fixed z-50 flex flex-col gap-2 pointer-events-none bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6"
+        className="fixed z-50 flex flex-col gap-2 pointer-events-none bottom-[calc(max(4.75rem,var(--cookie-banner-clearance,0px))+env(safe-area-inset-bottom,0px))] md:bottom-[max(1.5rem,var(--cookie-banner-clearance,0px))]"
         style={{
           right:  '1.5rem',
           left:   '1.5rem',

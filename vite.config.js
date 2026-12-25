@@ -3,10 +3,33 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+function inlineMainCss() {
+  return {
+    name: 'inline-main-css',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const htmlAsset = bundle['index.html']
+      if (!htmlAsset || htmlAsset.type !== 'asset') return
+      let html = String(htmlAsset.source)
+      const cssRe = /<link\s+rel="stylesheet"[^>]*href="\/(assets\/[^"]+\.css)"[^>]*\/?>/gi
+      html = html.replace(cssRe, (match, fileName) => {
+        const cssAsset = bundle[fileName]
+        if (!cssAsset || cssAsset.type !== 'asset') return match
+        const css = String(cssAsset.source)
+        delete bundle[fileName]
+        return `<style>${css}</style>`
+      })
+      htmlAsset.source = html
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     tailwindcss(),
     react(),
+    inlineMainCss(),
     VitePWA({
       // A new version is announced with an "Update ready" toast instead of
       // silently swapping code under someone who is mid-task.

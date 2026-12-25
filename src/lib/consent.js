@@ -38,21 +38,41 @@ export function readConsent() {
 export const isOfflineStorageAllowed = () => readConsent()?.offlineStorage !== false
 export const isExternalFontsAllowed = () => readConsent()?.externalFonts !== false
 
+const FONTS_PRECONNECT_API_ID = 'forage-fonts-preconnect-api'
+const FONTS_PRECONNECT_STATIC_ID = 'forage-fonts-preconnect-static'
+
+function ensurePreconnect(id, href, crossOrigin = false) {
+  if (document.getElementById(id)) return
+  const link = document.createElement('link')
+  link.id = id
+  link.rel = 'preconnect'
+  link.href = href
+  if (crossOrigin) link.crossOrigin = 'anonymous'
+  document.head.appendChild(link)
+}
+
 export function applyFontConsent(allowed) {
   if (typeof document === 'undefined') return
   const existing = document.getElementById(FONTS_LINK_ID)
   if (allowed) {
+    ensurePreconnect(FONTS_PRECONNECT_API_ID, 'https://fonts.googleapis.com')
+    ensurePreconnect(FONTS_PRECONNECT_STATIC_ID, 'https://fonts.gstatic.com', true)
     if (!existing) {
       const link = document.createElement('link')
       link.id = FONTS_LINK_ID
       link.rel = 'stylesheet'
       link.href = FONTS_URL
+      // Non-blocking: paint immediately with system fallback, then swap smoothly via display=swap.
+      link.media = 'print'
+      link.onload = () => { link.media = 'all' }
       document.head.appendChild(link)
     }
     return
   }
 
   existing?.remove()
+  document.getElementById(FONTS_PRECONNECT_API_ID)?.remove()
+  document.getElementById(FONTS_PRECONNECT_STATIC_ID)?.remove()
   if (typeof caches !== 'undefined') {
     caches.delete('google-fonts-css').catch(() => {})
     caches.delete('google-fonts-files').catch(() => {})

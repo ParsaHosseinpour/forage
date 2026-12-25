@@ -5,6 +5,11 @@ import react from '@vitejs/plugin-react'
 // config; it only matters for production builds.
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      'virtual:pwa-register/react': new URL('./src/test/pwaRegisterStub.js', import.meta.url).pathname,
+    },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.js'],

@@ -1,68 +1,33 @@
-import { useState } from 'react'
+import { Suspense, lazy } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import LandingPage from './components/landing/LandingPage'
-import AuthPage from './components/auth/AuthPage'
-import ResetPasswordPage from './components/auth/ResetPasswordPage'
-import FridgePage from './components/fridge/FridgePage'
-import RecipesPage from './components/fridge/RecipesPage'
-import SavedPage from './components/saved/SavedPage'
-import HistoryPage from './components/history/HistoryPage'
-import SchedulePage from './components/schedule/SchedulePage'
-import ProfilePage from './components/profile/ProfilePage'
-import PrivacyPage from './components/legal/PrivacyPage'
-import Navbar from './components/layout/Navbar'
-import { HeaderSlotContext } from './components/layout/headerSlotContext'
-import { hueFor } from './lib/hues'
-import { usePageTitle } from './hooks/usePageTitle'
 import OfflineBanner from './components/ui/OfflineBanner'
-import ErrorBoundary from './components/ui/ErrorBoundary'
-import SyncNotifier from './components/ui/SyncNotifier'
 import CookieBanner from './components/ui/CookieBanner'
-import CookieSettingsModal from './components/ui/CookieSettingsModal'
-import { useSyncManager } from './hooks/useSyncManager'
-import { useRecipesPrefetch } from './hooks/useRecipesPrefetch'
 import LoadingScreen from './components/ui/LoadingScreen'
-import SharedRecipePage from './components/recipes/SharedRecipePage'
-import OAuthConsentPage from './components/auth/OAuthConsentPage'
+import { useCookieConsent } from './components/ui/cookieConsentContext'
 
-function ProtectedLayout({ user }) {
-  usePageTitle()
-  useSyncManager(user.id)
-  const { pathname } = useLocation()
-  useRecipesPrefetch(user, { activePath: pathname })
-  const { hue, ink } = hueFor(pathname)
-  const [slot, setSlot] = useState(null)
+const ProtectedLayout    = lazy(() => import('./components/layout/ProtectedLayout'))
+const AuthPage           = lazy(() => import('./components/auth/AuthPage'))
+const ResetPasswordPage  = lazy(() => import('./components/auth/ResetPasswordPage'))
+const SharedRecipePage   = lazy(() => import('./components/recipes/SharedRecipePage'))
+const PrivacyPage        = lazy(() => import('./components/legal/PrivacyPage'))
+const OAuthConsentPage   = lazy(() => import('./components/auth/OAuthConsentPage'))
+const CookieSettingsModal = lazy(() => import('./components/ui/CookieSettingsModal'))
 
+function LazyCookieSettingsModal() {
+  const { settingsOpen } = useCookieConsent()
+  if (!settingsOpen) return null
   return (
-    <div className="min-h-screen" style={{ background: 'var(--bg)', '--hue': hue, '--hue-ink': ink }}>
-      <HeaderSlotContext.Provider value={slot}>
-        <Navbar user={user} />
-        <OfflineBanner userId={user.id} />
-        <SyncNotifier />
-        <div ref={setSlot} />
-        <main className="pb-24 md:pb-0">
-          <ErrorBoundary resetKey={pathname}>
-            <Routes>
-              <Route path="/fridge"   element={<FridgePage  user={user} />} />
-              <Route path="/recipes"  element={<RecipesPage user={user} />} />
-              <Route path="/r/:id"    element={<SharedRecipePage user={user} />} />
-              <Route path="/saved"    element={<SavedPage   user={user} />} />
-              <Route path="/history"  element={<HistoryPage  user={user} />} />
-              <Route path="/schedule" element={<SchedulePage user={user} />} />
-              <Route path="/profile"  element={<ProfilePage  user={user} />} />
-              <Route path="/privacy"  element={<PrivacyPage  user={user} />} />
-              <Route path="*"         element={<Navigate to="/fridge" replace />} />
-            </Routes>
-          </ErrorBoundary>
-        </main>
-      </HeaderSlotContext.Provider>
-    </div>
+    <Suspense fallback={null}>
+      <CookieSettingsModal />
+    </Suspense>
   )
 }
 
-export default function App() {
-  const { user, loading, passwordRecovery, clearPasswordRecovery } = useAuth()
+function AppRoutes() {
+  const { pathname } = useLocation()
+  const { user, loading, passwordRecovery, clearPasswordRecovery } = useAuth(pathname)
 
   if (loading) {
     return <LoadingScreen subtitle="Opening your kitchen…" />
@@ -74,40 +39,50 @@ export default function App() {
   // "set a new password" screen before letting them into the app normally.
   if (passwordRecovery) {
     return (
-      <BrowserRouter>
+      <Suspense fallback={<LoadingScreen subtitle="Opening your kitchen…" />}>
         <ResetPasswordPage onComplete={clearPasswordRecovery} />
-      </BrowserRouter>
+      </Suspense>
     )
   }
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/oauth/consent" element={<OAuthConsentPage user={user} />} />
-        <Route
-          path="*"
-          element={
-            user
-              ? <ProtectedLayout user={user} />
-              : (
-                <>
-                  <OfflineBanner />
-                  <Routes>
-                    <Route path="/"        element={<LandingPage />} />
-                    {/* Forgot-password flow only ever needs the request form here;
-                        the actual reset UI is the passwordRecovery branch above. */}
-                    <Route path="/login"   element={<AuthPage />} />
-                    <Route path="/r/:id"   element={<SharedRecipePage user={null} />} />
-                    <Route path="/privacy" element={<PrivacyPage />} />
-                    <Route path="*"        element={<Navigate to="/login" replace />} />
-                  </Routes>
-                </>
-              )
-          }
-        />
-      </Routes>
+    <>
+      <Suspense fallback={<LoadingScreen subtitle="Opening your kitchen…" />}>
+        <Routes>
+          <Route path="/oauth/consent" element={<OAuthConsentPage user={user} />} />
+          <Route
+            path="*"
+            element={
+              user
+                ? <ProtectedLayout user={user} />
+                : (
+                  <>
+                    <OfflineBanner />
+                    <Routes>
+                      <Route path="/"        element={<LandingPage />} />
+                      {/* Forgot-password flow only ever needs the request form here;
+                          the actual reset UI is the passwordRecovery branch above. */}
+                      <Route path="/login"   element={<AuthPage />} />
+                      <Route path="/r/:id"   element={<SharedRecipePage user={null} />} />
+                      <Route path="/privacy" element={<PrivacyPage />} />
+                      <Route path="*"        element={<Navigate to="/login" replace />} />
+                    </Routes>
+                  </>
+                )
+            }
+          />
+        </Routes>
+      </Suspense>
       <CookieBanner hasBottomNav={Boolean(user)} />
-      <CookieSettingsModal />
+      <LazyCookieSettingsModal />
+    </>
+  )
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
     </BrowserRouter>
   )
 }
