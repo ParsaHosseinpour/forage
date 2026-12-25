@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { Search, X, Plus, Clock } from 'lucide-react'
 import { useDialog } from '../../hooks/useDialog'
 import { DAY_NAMES } from '../../hooks/useMealPlan'
@@ -166,13 +167,13 @@ export default function PlanMealModal({
     }
   }
 
-  return (
+  return createPortal(
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Add ${slotLabel} for ${DAY_NAMES[dayIdx]}`}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center sm:p-4"
       style={{ background: 'rgba(43,33,24,0.5)' }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
@@ -318,6 +319,7 @@ export default function PlanMealModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

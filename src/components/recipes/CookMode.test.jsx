@@ -36,7 +36,9 @@ describe('CookMode', () => {
       />
     )
 
-    expect(screen.getByRole('dialog', { name: 'Cook mode: Test Stew' })).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Cook mode: Test Stew' })
+    expect(dialog).toBeInTheDocument()
+    expect(dialog.parentElement).toBe(document.body)
     expect(screen.getByText('Saute onions for 5 minutes until soft.')).toBeInTheDocument()
     expect(screen.getByText('skillet')).toBeInTheDocument()
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Search, SlidersHorizontal, X, Users, ChevronDown, ChevronUp } from 'lucide-react'
 import { DIETS } from '../../lib/preferences'
 import { CUISINE_OPTIONS } from '../../lib/recipeDb'
@@ -67,13 +68,13 @@ function FilterSheet({
   const [showIngredients, setShowIngredients] = useState(false)
   const set = (key) => (value) => onChange({ ...filters, [key]: value })
 
-  return (
+  return createPortal(
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Filter recipes"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center sm:p-4"
       style={{ background: 'rgba(43,33,24,0.5)' }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
@@ -236,7 +237,8 @@ function FilterSheet({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

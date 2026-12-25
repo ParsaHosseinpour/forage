@@ -90,9 +90,11 @@
   border-radius: 6px;
 }
 
-/* Entrances are deliberately quiet: a short fade, no travel. */
-.fade-in  { animation: fadeIn 0.18s ease both; }
-.slide-up { animation: fadeIn 0.22s ease both; }
+/* Entrances are deliberately quiet: a short fade, no travel.
+   Use `backwards` (not `both`) so opacity doesn't leave a permanent stacking
+   context that traps fixed modals beneath the navbar after the fade finishes. */
+.fade-in  { animation: fadeIn 0.18s ease backwards; }
+.slide-up { animation: fadeIn 0.22s ease backwards; }
 
 @keyframes fadeIn {
   from { opacity: 0; }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import {
   X,
   ChevronLeft,
@@ -202,18 +203,25 @@ export default function CookMode({
     }
   }
 
-  return (
+  // Lock background page scroll while Cook Mode is open.
+  useEffect(() => {
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [])
+
+  return createPortal(
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Cook mode: ${title}`}
-      className="fixed inset-0 z-50 flex flex-col"
+      className="fixed inset-0 z-[100] flex flex-col h-[100dvh]"
       style={{ background: 'var(--bg)', color: 'var(--ink)' }}
     >
       {/* Top bar */}
       <header
-        className="flex items-center gap-2.5 px-4 sm:px-6 h-16 border-b-2 flex-shrink-0"
+        className="flex items-center gap-2.5 px-4 sm:px-6 min-h-16 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b-2 flex-shrink-0"
         style={{ background: 'var(--surface)', borderColor: 'var(--ink)' }}
       >
         <div className="min-w-0 flex-1">
@@ -470,7 +478,7 @@ export default function CookMode({
 
       {/* Large thumb-friendly footer navigation */}
       <footer
-        className="px-4 sm:px-6 py-4 border-t-2 flex items-center gap-3 flex-shrink-0"
+        className="px-4 sm:px-6 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t-2 flex items-center gap-3 flex-shrink-0"
         style={{ background: 'var(--surface)', borderColor: 'var(--ink)' }}
       >
         <Button
@@ -508,6 +516,7 @@ export default function CookMode({
           )}
         </Button>
       </footer>
-    </div>
+    </div>,
+    document.body,
   )
 }
