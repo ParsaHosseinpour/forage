@@ -1,0 +1,162 @@
+import { detectCategory, parseIngredient } from './ingredientParser.js'
+import { normalizeIngredient } from './ingredientNormalize.js'
+import { UNITS } from './fridgeConstants.js'
+
+export const BARCODE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e']
+export const BARCODE_PATTERN = /^\d{8,14}$/
+
+/** Strip spaces/hyphens and validate an 8-14 digit EAN/UPC barcode. */
+export function validateBarcode(raw) {
+  const cleaned = String(raw ?? '').replace(/[\s-]+/g, '')
+  return BARCODE_PATTERN.test(cleaned) ? cleaned : null
+}
+
+/**
+ * Collapse simple multipack quantities like "6 x 330 ml" or "2 × 150 g" into
+ * a single quantity string ("1980 ml", "300 g") so Forage's ingredient parser
+ * keeps the product name clean.
+ */
+function normalizeQuantityString(rawQty) {
+  const q = String(rawQty ?? '').trim()
+  if (!q) return ''
+
+  // Strip trailing unit equivalents like "500 g (1.1 lb)" -> "500 g"
+  const primary = q.split(/[,/(]/)[0].trim()
+
+  const multiMatch = primary.match(/^(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$/i)
+  if (multiMatch) {
+    const total = Number(multiMatch[1]) * Number(multiMatch[2])
+    const unit = multiMatch[3]
+    if (Number.isFinite(total) && total > 0) {
+      const rounded = Number.isInteger(total) ? total : Math.round(total * 100) / 100
+      return `${rounded} ${unit}`
+    }
+  }
+
+  return primary
+}
+
+function matchForageUnit(unit) {
+  const u = String(unit ?? '').trim()
+  if (!u) return ''
+  if (UNITS.includes(u)) return u
+  const lower = u.toLowerCase()
+  if (lower === 'l' || lower === 'liter' || lower === 'litre' || lower === 'liters' || lower === 'litres') return 'L'
+  if (lower === 'gr' || lower === 'gram' || lower === 'grams') return 'g'
+  if (lower === 'kilogram' || lower === 'kilograms') return 'kg'
+  if (lower === 'milliliter' || lower === 'milliliters' || lower === 'millilitre' || lower === 'millilitres') return 'ml'
+  if (lower === 'lbs') return 'lb'
+  return u
+}
+
+/**
+ * Refine Forage's name-based category using Open Food Facts `categories_tags`
+ * when the product name alone falls back to `produce` (common for packaged
+ * items like spreads, sauces, or beverages).
+ */
+export function mapCategoryFromTags(categoriesTags, name) {
+  const detected = detectCategory(name)
+  if (detected !== 'produce') return detected
+
+  const tags = Array.isArray(categoriesTags)
+    ? categoriesTags.map((t) => String(t || '').toLowerCase())
+    : []
+  if (tags.length === 0) return detected
+
+  const has = (re) => tags.some((t) => re.test(t))
+
+  if (has(/^en:(frozen|ice-creams|sorbets|gelatos)/)) return 'frozen'
+  if (has(/^en:(dairies|dairy|milks|cheeses|yogurts|yoghurts|eggs|butters|creams|fermented-milk-products)$/)) return 'dairy'
+  if (has(/^en:(meats|poultry|seafood|fishes|fish|tofu|egg-substitutes|meat-alternatives|cured-meats|sausages|charcuteries)$/)) return 'protein'
+  if (has(/^en:(pastas|breads|cereals|rices|noodles|flours|oats|breakfast-cereals|crackers|biscuits-and-cakes|baked-goods)$/)) return 'grains'
+  if (has(/^en:(fruits|vegetables|fresh-fruits|fresh-vegetables|produce|herbs|salads)$/)) return 'produce'
+  if (has(/^en:(condiments|sauces|spices|oils|vinegars|legumes|canned-foods|spreads|sweet-spreads|sugars|honeys|baking-aids|nut-butters|jams|stocks|broths|cocoa-and-its-products)$/)) return 'pantry'
+  if (has(/^en:(beverages|waters|juices|sodas|soft-drinks|coffees|teas|plant-based-beverages|snacks|chips|chocolates|confectioneries)$/)) return 'other'
+
+  return detected
+}
+
+/**
+ * Convert an Open Food Facts v3 product payload into an editable Forage
+ * fridge draft using the existing ingredient parser & normalizer.
+ */
+export function normalizeBarcodeProduct(product) {
+  const rawName = String(product?.product_name ?? '').trim()
+  const rawQuantity = String(product?.quantity ?? '').trim()
+  const cleanQty = normalizeQuantityString(rawQuantity)
+  const combined = cleanQty ? `${cleanQty} ${rawName}` : rawName
+
+  const parsed = parseIngredient(combined)
+  const name = (parsed.name || rawName).trim()
+  const unit = matchForageUnit(parsed.unit)
+  const category = mapCategoryFromTags(product?.categories_tags, name)
+
+  return {
+    name,
+    normalizedName: normalizeIngredient(name),
+    quantity: parsed.quantity != null && Number.isFinite(parsed.quantity) ? String(parsed.quantity) : '',
+    unit,
+    category,
+    expires_on: '',
+    brand: typeof product?.brands === 'string' ? product.brands.trim() : '',
+    code: String(product?.code ?? '').trim(),
+    rawName,
+    rawQuantity,
+  }
+}
+
+/**
+ * Look up a barcode via Forage's serverless `/api/barcode` proxy.
+ */
+export async function lookupBarcode(raw, { fetchImpl = fetch } = {}) {
+  const code = validateBarcode(raw)
+  if (!code) {
+    return { status: 'invalid', code: '', message: 'Enter an 8 to 14 digit barcode.' }
+  }
+
+  try {
+    const res = await fetchImpl(`/api/barcode?code=${encodeURIComponent(code)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    })
+
+    if (res.status === 404) {
+      return { status: 'not_found', code }
+    }
+    if (res.status === 429) {
+      return {
+        status: 'rate_limited',
+        code,
+        message: 'Too many lookups right now. Please wait a moment or add the item manually.',
+      }
+    }
+    if (res.status === 400) {
+      return { status: 'invalid', code, message: 'Enter an 8 to 14 digit barcode.' }
+    }
+    if (!res.ok) {
+      return {
+        status: 'unavailable',
+        code,
+        message: 'Barcode lookup is temporarily unavailable. You can add it manually.',
+      }
+    }
+
+    const data = await res.json()
+    if (!data?.found || !data?.product?.product_name) {
+      return { status: 'not_found', code }
+    }
+
+    return {
+      status: 'found',
+      code,
+      product: data.product,
+      draft: normalizeBarcodeProduct(data.product),
+    }
+  } catch {
+    return {
+      status: 'unavailable',
+      code,
+      message: 'Could not reach barcode lookup. Check your connection or add it manually.',
+    }
+  }
+}

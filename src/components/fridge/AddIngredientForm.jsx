@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X, Sparkles, Plus } from 'lucide-react'
+import { X, Sparkles, Plus, ScanBarcode } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label, Select } from '../ui/Input'
 import IngredientAutocomplete from '../ui/IngredientAutocomplete'
@@ -294,7 +294,7 @@ function BulkForm({ onAdd, onClose }) {
 
 // ── Main export ───────────────────────────────────────────────────────────────
 
-export default function AddIngredientForm({ onAdd, onClose, initialName = '' }) {
+export default function AddIngredientForm({ onAdd, onClose, onScan, initialName = '' }) {
   const [tab, setTab] = useState('single')
 
   const tabStyle = (t) => ({
@@ -325,14 +325,25 @@ export default function AddIngredientForm({ onAdd, onClose, initialName = '' }) 
         )}
       </div>
 
-      {/* Tabs */}
-      <div className="flex border-b mb-5" style={{ borderColor: 'var(--border)' }}>
-        <button style={tabStyle('single')} onClick={() => setTab('single')}>
+      {/* Tabs + calm Scan button next to Smart paste */}
+      <div className="flex items-center border-b mb-5" style={{ borderColor: 'var(--border)' }}>
+        <button type="button" style={tabStyle('single')} onClick={() => setTab('single')}>
           Single item
         </button>
-        <button style={tabStyle('bulk')} onClick={() => setTab('bulk')}>
+        <button type="button" style={tabStyle('bulk')} onClick={() => setTab('bulk')}>
           Smart paste
         </button>
+        {onScan && (
+          <button
+            type="button"
+            onClick={onScan}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[0.8125rem] font-medium rounded-t-lg hover:bg-[var(--bg-sunk)] transition-colors shrink-0 cursor-pointer"
+            style={{ color: 'var(--ink)', borderBottom: '2px solid transparent' }}
+          >
+            <ScanBarcode size={15} strokeWidth={2} aria-hidden="true" />
+            <span>Scan</span>
+          </button>
+        )}
       </div>
 
       {tab === 'single'

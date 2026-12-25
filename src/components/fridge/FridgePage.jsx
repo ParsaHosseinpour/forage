@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Search, X } from 'lucide-react'
 import { useFridge } from '../../hooks/useFridge'
@@ -11,14 +11,19 @@ import { Input } from '../ui/Input'
 import { useDeferredDelete } from '../../hooks/useDeferredDelete'
 import PageHeader from '../layout/PageHeader'
 import OfflineNotice from '../ui/OfflineNotice'
+import { useToast } from '../ui/toastContext'
+
+const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal'))
 
 export default function FridgePage({ user }) {
   const { items, loading, error, add, remove, update, reload, fromCache, savedAt } = useFridge(user.id)
   const { staples, isActive, toggle, loading: pantryLoading } = usePantry(user.id)
-  const [showForm, setShowForm] = useState(false)
-  const [prefill, setPrefill]   = useState('')
-  const [query, setQuery]       = useState('')
-  const [editing, setEditing]   = useState(null)
+  const toast = useToast()
+  const [showForm, setShowForm]       = useState(false)
+  const [showScanner, setShowScanner] = useState(false)
+  const [prefill, setPrefill]         = useState('')
+  const [query, setQuery]             = useState('')
+  const [editing, setEditing]         = useState(null)
   const { pending, request: requestRemove } = useDeferredDelete(remove)
   const navigate = useNavigate()
 
@@ -35,6 +40,11 @@ export default function FridgePage({ user }) {
     : 0
 
   const openAdd = (name = '') => { setPrefill(name); setShowForm(true); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+
+  const handleScannedAdd = async (item) => {
+    await add(item)
+    toast({ type: 'success', message: `Added ${item.name} to your fridge.`, duration: 3000 })
+  }
 
   const subtitle = loadFailed
     ? 'Can’t load right now.'
@@ -61,7 +71,13 @@ export default function FridgePage({ user }) {
 
       {showForm && (
         <div className="pt-6">
-          <AddIngredientForm key={prefill} onAdd={add} onClose={() => setShowForm(false)} initialName={prefill} />
+          <AddIngredientForm
+            key={prefill}
+            onAdd={add}
+            onClose={() => setShowForm(false)}
+            onScan={() => setShowScanner(true)}
+            initialName={prefill}
+          />
         </div>
       )}
 
@@ -148,6 +164,16 @@ export default function FridgePage({ user }) {
           onSave={update}
           onRemove={(item) => { setEditing(null); requestRemove(item.id, item.name) }}
         />
+      )}
+
+      {showScanner && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            onClose={() => setShowScanner(false)}
+            onAdd={handleScannedAdd}
+            onManualAdd={() => openAdd()}
+          />
+        </Suspense>
       )}
     </div>
   )

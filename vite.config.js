@@ -95,13 +95,14 @@ export default defineConfig({
       workbox: {
         // The app shell (HTML, JS, CSS, icons) is precached so the site opens offline.
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
-        globIgnores: ['google266b18e530018546.html', 'screenshots/**'],
+        globIgnores: ['google266b18e530018546.html', 'screenshots/**', 'wasm/**'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [
           /^\/llms\.txt$/,
           /^\/sitemap\.xml$/,
           /^\/robots\.txt$/,
           /^\/google266b18e530018546\.html$/,
+          /^\/wasm\//,
           /^\/_vercel\//,
           /^\/api\//,
           /^\/\.well-known\//,

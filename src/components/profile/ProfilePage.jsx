@@ -453,6 +453,30 @@ export default function ProfilePage({ user }) {
             </div>
           )}
         </Section>
+
+        <p className="text-xs text-center pt-2" style={{ color: 'var(--ink-muted)' }}>
+          Barcode data via{' '}
+          <a
+            href="https://world.openfoodfacts.org/"
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2 hover:opacity-80"
+            style={{ color: 'var(--ink)' }}
+          >
+            Open Food Facts
+          </a>{' '}
+          (
+          <a
+            href="https://opendatacommons.org/licenses/odbl/"
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2 hover:opacity-80"
+            style={{ color: 'var(--ink)' }}
+          >
+            ODbL
+          </a>
+          ).
+        </p>
       </div>
     </div>
   )
