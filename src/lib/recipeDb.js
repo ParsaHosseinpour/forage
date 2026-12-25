@@ -22,6 +22,7 @@ export const countRecipesInDb = async () => {
     const { count, error } = await supabase
       .from('recipes')
       .select('*', { count: 'exact', head: true })
+      .or('quality_score.is.null,quality_score.gt.0')
     if (error) return 0
     return count ?? 0
   } catch { return 0 }

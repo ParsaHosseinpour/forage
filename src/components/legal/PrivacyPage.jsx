@@ -30,7 +30,7 @@ export default function PrivacyPage({ user = null }) {
         <PageHeader
           width="max-w-3xl"
           title="Privacy policy"
-          subtitle="Last updated December 24, 2026"
+          subtitle="Last updated December 25, 2026"
           actions={
             <Link to="/profile" className="text-[15px] font-bold underline underline-offset-4">
               Back to profile
@@ -55,7 +55,7 @@ export default function PrivacyPage({ user = null }) {
               <ArrowLeft size={15} strokeWidth={2} /> Back to home
             </Link>
             <h1 className="text-4xl sm:text-6xl">Privacy policy</h1>
-            <p className="mt-2 text-[16px]">Last updated December 24, 2026</p>
+            <p className="mt-2 text-[16px]">Last updated December 25, 2026</p>
           </div>
         </header>
       )}
@@ -74,6 +74,7 @@ export default function PrivacyPage({ user = null }) {
             <li><strong>Account details:</strong> your email address and a hashed password (managed by Supabase Auth).</li>
             <li><strong>Profile preferences:</strong> optional display name, default servings, and default diet filter.</li>
             <li><strong>Kitchen data:</strong> fridge ingredients (including optional expiry dates), pantry staples, saved recipes, shopping list ticks, meal plans, and cooking history (including meal types and ratings).</li>
+            <li><strong>Recipe problem reports (optional):</strong> when you submit “Report a problem” on a recipe, Forage stores the recipe ID, title, issue category, optional message, and your account ID (if signed in). For spam and rate-limit protection, it also stores a one-way SHA-256 hash derived from the request IP — never your raw IP address.</li>
           </ul>
         </Section>
 

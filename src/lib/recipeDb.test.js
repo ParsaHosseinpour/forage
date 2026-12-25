@@ -135,4 +135,19 @@ describe('findRecipesInDb pagination', () => {
     expect(ingredientMatches('tomato', 'diced tomatoes, drained')).toBe(true)
     expect(ingredientMatches('cream', 'ice cream, softened')).toBe(false)
   })
+
+  it('counts only visible recipes (quality_score null or > 0)', async () => {
+    const { supabase } = await import('./supabase')
+    const { countRecipesInDb } = await import('./recipeDb')
+
+    const orMock = vi.fn().mockResolvedValueOnce({ count: 870, error: null })
+    const selectMock = vi.fn(() => ({ or: orMock }))
+    supabase.from.mockReturnValueOnce({ select: selectMock })
+
+    const count = await countRecipesInDb()
+    expect(count).toBe(870)
+    expect(supabase.from).toHaveBeenCalledWith('recipes')
+    expect(selectMock).toHaveBeenCalledWith('*', { count: 'exact', head: true })
+    expect(orMock).toHaveBeenCalledWith('quality_score.is.null,quality_score.gt.0')
+  })
 })

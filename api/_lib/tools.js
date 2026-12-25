@@ -672,7 +672,7 @@ export const TOOL_METADATA = {
   find_recipes: {
     title: 'Find recipes',
     description:
-      "Search Forage's 949 verified recipes matched and weighted against the user's current fridge and pantry staples, with optional title query, cuisine, diet, max cook time, sort order, and servings scaling.",
+      "Search Forage's 850+ verified recipes (currently 870 visible) matched and weighted against the user's current fridge and pantry staples, with optional title query, cuisine, diet, max cook time, sort order, and servings scaling.",
     inputSchema: {
       query: z.string().trim().max(120).optional(),
       cuisine: z.string().trim().max(60).optional(),
