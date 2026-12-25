@@ -5,6 +5,21 @@ import SchedulePage from './SchedulePage'
 
 const mockAddSlot = vi.fn().mockResolvedValue(undefined)
 const mockRemoveSlot = vi.fn().mockResolvedValue(undefined)
+const mockToast = vi.fn()
+const mockClearPlannerWeekCache = vi.fn()
+let mockOnline = true
+let mockMealPlanState = {}
+
+const emptyGrid = () => ({
+  0: { breakfast: [], lunch: [], dinner: [], snack: [] },
+  1: { breakfast: [], lunch: [], dinner: [], snack: [] },
+  2: { breakfast: [], lunch: [], dinner: [], snack: [] },
+  3: { breakfast: [], lunch: [], dinner: [], snack: [] },
+  4: { breakfast: [], lunch: [], dinner: [], snack: [] },
+  5: { breakfast: [], lunch: [], dinner: [], snack: [] },
+  6: { breakfast: [], lunch: [], dinner: [], snack: [] },
+})
+
 const mockSavedRecipe = {
   id: 42,
   title: 'Sabzi Polo',
@@ -23,22 +38,8 @@ vi.mock('../../hooks/useMealPlan', () => ({
   },
   shiftWeek: (iso) => iso,
   dayMonth: () => '21 Dec',
-  useMealPlan: () => ({
-    slots: [],
-    grid: {
-      0: { breakfast: [], lunch: [], dinner: [], snack: [] },
-      1: { breakfast: [], lunch: [], dinner: [], snack: [] },
-      2: { breakfast: [], lunch: [], dinner: [], snack: [] },
-      3: { breakfast: [], lunch: [], dinner: [], snack: [] },
-      4: { breakfast: [], lunch: [], dinner: [], snack: [] },
-      5: { breakfast: [], lunch: [], dinner: [], snack: [] },
-      6: { breakfast: [], lunch: [], dinner: [], snack: [] },
-    },
-    weekStart: '2026-12-21',
-    addSlot: mockAddSlot,
-    removeSlot: mockRemoveSlot,
-    loading: false,
-  }),
+  clearPlannerWeekCache: (...args) => mockClearPlannerWeekCache(...args),
+  useMealPlan: () => mockMealPlanState,
 }))
 
 vi.mock('../../hooks/useFridge', () => ({
@@ -54,10 +55,10 @@ vi.mock('../../hooks/useCookHistory', () => ({
   useCookHistory: () => ({ logCook: vi.fn() }),
 }))
 vi.mock('../ui/toastContext', () => ({
-  useToast: () => vi.fn(),
+  useToast: () => mockToast,
 }))
 vi.mock('../../hooks/useOnlineStatus', () => ({
-  useOnlineStatus: () => true,
+  useOnlineStatus: () => mockOnline,
 }))
 vi.mock('../../hooks/useDeferredDelete', () => ({
   useDeferredDelete: (fn) => ({ pending: new Set(), request: fn }),
@@ -81,6 +82,20 @@ describe('SchedulePage redesigned planner', () => {
   beforeEach(() => {
     mockAddSlot.mockClear()
     mockRemoveSlot.mockClear()
+    mockToast.mockClear()
+    mockClearPlannerWeekCache.mockClear()
+    mockOnline = true
+    mockMealPlanState = {
+      slots: [],
+      grid: emptyGrid(),
+      weekStart: '2026-12-21',
+      addSlot: mockAddSlot,
+      removeSlot: mockRemoveSlot,
+      loading: false,
+      fromCache: false,
+      savedAt: null,
+      error: null,
+    }
     findRecipes.mockResolvedValue({ recipes: [mockSavedRecipe], hasMore: false, nextOffset: 1 })
   })
 
@@ -115,5 +130,81 @@ describe('SchedulePage redesigned planner', () => {
       expect(mockAddSlot.mock.calls[0][1]).toBe('dinner')
       expect(mockAddSlot.mock.calls[0][2]).toMatchObject({ id: 42, title: 'Sabzi Polo' })
     })
+  })
+
+  it('renders the saved plan read-only when offline and explains why mutations are blocked', () => {
+    const slot = {
+      id: 99,
+      user_id: 'u1',
+      week_start: '2026-12-21',
+      slot_day: 0,
+      slot_type: 'dinner',
+      recipe_id: 42,
+      recipe_json: { id: 42, title: 'Sabzi Polo', readyInMinutes: 45 },
+    }
+    const g = emptyGrid()
+    g[0].dinner = [slot]
+    mockOnline = false
+    mockMealPlanState = {
+      ...mockMealPlanState,
+      slots: [slot],
+      grid: g,
+      fromCache: true,
+      savedAt: new Date(2026, 11, 25, 10, 30).getTime(),
+    }
+
+    render(
+      <MemoryRouter>
+        <SchedulePage user={{ id: 'u1' }} />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('status')).toHaveTextContent(/Offline · showing saved plan from/)
+    expect(screen.queryByRole('heading', { name: 'You’re offline' })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Sabzi Polo').length).toBeGreaterThan(0)
+
+    const copyBtn = screen.getByRole('button', { name: 'Copy week' })
+    expect(copyBtn).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(copyBtn)
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringMatching(/offline/i),
+    }))
+
+    const addBtn = screen.getByRole('button', { name: 'Add Breakfast on Monday' })
+    expect(addBtn).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(addBtn)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    const cookBtn = screen.getAllByRole('button', { name: /Cook/i })[0]
+    expect(cookBtn).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(cookBtn)
+    expect(mockRemoveSlot).not.toHaveBeenCalled()
+
+    const removeBtn = screen.getAllByRole('button', { name: 'Remove Sabzi Polo' })[0]
+    expect(removeBtn).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(removeBtn)
+    expect(mockRemoveSlot).not.toHaveBeenCalled()
+    expect(mockAddSlot).not.toHaveBeenCalled()
+  })
+
+  it('keeps the existing offline empty state when no cached plan exists yet', () => {
+    mockOnline = false
+    mockMealPlanState = {
+      ...mockMealPlanState,
+      slots: [],
+      grid: emptyGrid(),
+      fromCache: false,
+      savedAt: null,
+      error: 'Failed to fetch',
+    }
+
+    render(
+      <MemoryRouter>
+        <SchedulePage user={{ id: 'u1' }} />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('heading', { name: 'You’re offline' })).toBeInTheDocument()
+    expect(screen.getByText('Your meal plan can’t load until you’re back online.')).toBeInTheDocument()
   })
 })

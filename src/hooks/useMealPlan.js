@@ -1,5 +1,66 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { getMealPlan, getMealPlanRange, addMealPlanSlot, deleteMealPlanSlot } from '../lib/supabase'
+import { readCache, writeCache } from '../lib/outbox'
+
+const PLANNER_CACHE_NAME = 'planner'
+const MAX_CACHED_WEEKS = 8
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
+
+/** Keep only the lightweight slot + recipe metadata needed to render the planner offline. */
+export function slimMealPlanSlot(slot) {
+  const r = slot?.recipe_json ?? {}
+  return {
+    id: slot.id,
+    user_id: slot.user_id,
+    week_start: slot.week_start,
+    slot_day: slot.slot_day,
+    slot_type: slot.slot_type,
+    recipe_id: slot.recipe_id,
+    recipe_json: {
+      id: r.id ?? slot.recipe_id ?? null,
+      title: r.title ?? 'Recipe',
+      image: r.image ?? null,
+      readyInMinutes: r.readyInMinutes ?? null,
+      servings: r.servings ?? null,
+      cuisine: r.cuisine ?? null,
+    },
+  }
+}
+
+export function readPlannerWeekCache(userId, weekStart) {
+  if (!userId || !weekStart) return null
+  const hit = readCache(userId, PLANNER_CACHE_NAME)
+  const entry = hit?.data?.weeks?.[weekStart]
+  if (!entry || !Array.isArray(entry.slots)) return null
+  return { slots: entry.slots, savedAt: entry.savedAt ?? hit.savedAt ?? null }
+}
+
+export function writePlannerWeekCache(userId, weekStart, slots) {
+  if (!userId || !weekStart) return false
+  const prevWeeks = readCache(userId, PLANNER_CACHE_NAME)?.data?.weeks ?? {}
+  const nextWeeks = {
+    ...prevWeeks,
+    [weekStart]: {
+      slots: (slots ?? []).map(slimMealPlanSlot),
+      savedAt: Date.now(),
+    },
+  }
+  const trimmed = Object.fromEntries(
+    Object.entries(nextWeeks)
+      .sort((a, b) => (b[1]?.savedAt ?? 0) - (a[1]?.savedAt ?? 0))
+      .slice(0, MAX_CACHED_WEEKS),
+  )
+  return writeCache(userId, PLANNER_CACHE_NAME, { weeks: trimmed })
+}
+
+export function clearPlannerWeekCache(userId, weekStart) {
+  if (!userId || !weekStart) return
+  const prevWeeks = readCache(userId, PLANNER_CACHE_NAME)?.data?.weeks
+  if (!prevWeeks || !(weekStart in prevWeeks)) return
+  const nextWeeks = { ...prevWeeks }
+  delete nextWeeks[weekStart]
+  writeCache(userId, PLANNER_CACHE_NAME, { weeks: nextWeeks })
+}
 
 /**
  * ISO date string (YYYY-MM-DD) for Monday of the week containing `date`.
@@ -89,44 +150,99 @@ export function usePlannedMeals(userId, weeks = 2) {
  */
 export function useMealPlan(userId, weekOffset = 0) {
   const weekStart = useMemo(() => shiftWeek(getMondayOf(), weekOffset * 7), [weekOffset])
-
-  const [slots,     setSlots]     = useState([])
-  const [loadedKey, setLoadedKey] = useState(null)
   const currentKey = `${userId}:${weekStart}`
-  const loading = Boolean(userId) && loadedKey !== currentKey
+
+  const [state, setState] = useState(() => {
+    const hit = userId ? readPlannerWeekCache(userId, weekStart) : null
+    if (!hit) return { key: null, slots: [], savedAt: null, fromCache: false, error: null }
+    return {
+      key: null,
+      slots: hit.slots,
+      savedAt: isOffline() ? hit.savedAt : null,
+      fromCache: isOffline(),
+      error: null,
+    }
+  })
+
+  const cachedForKey = useMemo(
+    () => (userId ? readPlannerWeekCache(userId, weekStart) : null),
+    [userId, weekStart],
+  )
+  const hasStateForKey = state.key === currentKey
+  const slots = hasStateForKey ? state.slots : (cachedForKey?.slots ?? [])
+  const savedAt = hasStateForKey ? state.savedAt : (cachedForKey?.savedAt ?? null)
+  const fromCache = hasStateForKey ? state.fromCache : Boolean(cachedForKey && isOffline())
+  const error = hasStateForKey ? state.error : null
+  const loading = Boolean(userId) && !hasStateForKey && !cachedForKey
+
+  const slotsRef = useRef(slots)
+  useEffect(() => {
+    slotsRef.current = slots
+  }, [slots])
+
+  const applyResponse = useCallback((data, fetchError) => {
+    if (fetchError) {
+      const hit = readPlannerWeekCache(userId, weekStart)
+      if (hit) {
+        setState({ key: currentKey, slots: hit.slots, savedAt: hit.savedAt, fromCache: true, error: null })
+      } else {
+        setState({ key: currentKey, slots: [], savedAt: null, fromCache: false, error: fetchError.message })
+      }
+      return
+    }
+    const next = data ?? []
+    writePlannerWeekCache(userId, weekStart, next)
+    setState({ key: currentKey, slots: next, savedAt: null, fromCache: false, error: null })
+  }, [userId, weekStart, currentKey])
 
   const load = useCallback(async () => {
     if (!userId) return
-    const { data, error } = await getMealPlan(userId, weekStart)
-    if (!error) setSlots(data ?? [])
-    setLoadedKey(`${userId}:${weekStart}`)
-  }, [userId, weekStart])
+    const { data, error: fetchError } = await getMealPlan(userId, weekStart)
+    applyResponse(data, fetchError)
+  }, [userId, weekStart, applyResponse])
 
   useEffect(() => {
     if (!userId) return undefined
     let cancelled = false
-    getMealPlan(userId, weekStart).then(({ data, error }) => {
+    getMealPlan(userId, weekStart).then(({ data, error: fetchError }) => {
       if (cancelled) return
-      if (!error) setSlots(data ?? [])
-      setLoadedKey(`${userId}:${weekStart}`)
+      applyResponse(data, fetchError)
     })
     return () => { cancelled = true }
-  }, [userId, weekStart])
+  }, [userId, weekStart, applyResponse])
+
+  // Refresh when the connection returns so the read-only cached view becomes live again.
+  useEffect(() => {
+    if (!userId) return undefined
+    const onOnline = () => { load() }
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [userId, load])
 
   // `extraWeeks` adds to a week other than the one being viewed (0 = same).
   const addSlot = useCallback(async (slotDay, slotType, recipe, extraWeeks = 0) => {
     const target = shiftWeek(weekStart, extraWeeks * 7)
-    const { data, error } = await addMealPlanSlot(userId, target, slotDay, slotType, recipe)
-    if (error) throw new Error(error.message)
-    if (extraWeeks === 0) setSlots(prev => [...prev, data])
+    const { data, error: addError } = await addMealPlanSlot(userId, target, slotDay, slotType, recipe)
+    if (addError) throw new Error(addError.message)
+    if (extraWeeks === 0) {
+      const next = [...slotsRef.current, data]
+      slotsRef.current = next
+      writePlannerWeekCache(userId, weekStart, next)
+      setState({ key: currentKey, slots: next, savedAt: null, fromCache: false, error: null })
+    } else {
+      clearPlannerWeekCache(userId, target)
+    }
     return data
-  }, [userId, weekStart])
+  }, [userId, weekStart, currentKey])
 
   const removeSlot = useCallback(async (id) => {
-    const { error } = await deleteMealPlanSlot(id)
-    if (error) throw new Error(error.message)
-    setSlots(prev => prev.filter(s => s.id !== id))
-  }, [])
+    const { error: removeError } = await deleteMealPlanSlot(id)
+    if (removeError) throw new Error(removeError.message)
+    const next = slotsRef.current.filter(s => s.id !== id)
+    slotsRef.current = next
+    writePlannerWeekCache(userId, weekStart, next)
+    setState({ key: currentKey, slots: next, savedAt: null, fromCache: false, error: null })
+  }, [userId, weekStart, currentKey])
 
   // Grid: { [dayIdx 0-6]: { [slotType]: MealPlanRow[] } }
   const grid = useMemo(() => {
@@ -140,5 +256,5 @@ export function useMealPlan(userId, weekOffset = 0) {
     return g
   }, [slots])
 
-  return { slots, grid, loading, weekStart, addSlot, removeSlot, reload: load }
+  return { slots, grid, loading, weekStart, addSlot, removeSlot, reload: load, fromCache, savedAt, error }
 }

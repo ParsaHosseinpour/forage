@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Trash2, ShoppingCart, ChevronLeft, ChevronRight, ChefHat, Plus } from 'lucide-react'
-import { useMealPlan, DAY_NAMES, SLOT_TYPES, parseLocalDate, shiftWeek, dayMonth } from '../../hooks/useMealPlan'
+import { useMealPlan, clearPlannerWeekCache, DAY_NAMES, SLOT_TYPES, parseLocalDate, shiftWeek, dayMonth } from '../../hooks/useMealPlan'
 import { getMealPlan, addMealPlanSlots } from '../../lib/supabase'
 import { useFridge } from '../../hooks/useFridge'
 import { usePantry } from '../../hooks/usePantry'
@@ -60,9 +60,10 @@ function totalSlots(grid) {
 
 // ── Desktop slot chip ─────────────────────────────────────────────────────────
 
-function SlotChip({ slot, onOpenRecipe, onRemove, onCookNow, cooking, slotCfg }) {
+function SlotChip({ slot, onOpenRecipe, onRemove, onCookNow, cooking, slotCfg, readOnly, onOfflineAttempt }) {
   const recipe = slot.recipe_json ?? {}
   const busy   = cooking === slot.id
+  const mutedCls = readOnly ? 'opacity-50 cursor-not-allowed' : ''
 
   return (
     <div
@@ -104,11 +105,12 @@ function SlotChip({ slot, onOpenRecipe, onRemove, onCookNow, cooking, slotCfg })
         <div className="flex gap-1 mt-2">
           <button
             type="button"
-            onClick={() => onCookNow(slot)}
+            onClick={() => (readOnly ? onOfflineAttempt() : onCookNow(slot))}
             disabled={busy}
-            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-[7px] text-[11px] font-bold transition-colors border"
+            aria-disabled={readOnly || undefined}
+            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-[7px] text-[11px] font-bold transition-colors border ${mutedCls}`}
             style={{ background: 'var(--brand-tint)', color: 'var(--brand)', borderColor: 'var(--fresh-soft)' }}
-            title="Cook now — deducts fridge"
+            title={readOnly ? 'Reconnect to cook and update your fridge' : 'Cook now — deducts fridge'}
           >
             {busy
               ? <span className="spinner" style={{ width: 10, height: 10 }} />
@@ -116,11 +118,12 @@ function SlotChip({ slot, onOpenRecipe, onRemove, onCookNow, cooking, slotCfg })
           </button>
           <button
             type="button"
-            onClick={() => onRemove(slot.id)}
+            onClick={() => (readOnly ? onOfflineAttempt() : onRemove(slot.id))}
+            aria-disabled={readOnly || undefined}
             aria-label={`Remove ${recipe.title ?? 'meal'}`}
-            className="px-1.5 py-1 rounded-[7px] transition-colors"
+            className={`px-1.5 py-1 rounded-[7px] transition-colors ${mutedCls}`}
             style={{ background: 'var(--danger-tint)', color: 'var(--danger)' }}
-            title="Remove"
+            title={readOnly ? 'Reconnect to remove meals' : 'Remove'}
           >
             <Trash2 size={12} />
           </button>
@@ -132,10 +135,11 @@ function SlotChip({ slot, onOpenRecipe, onRemove, onCookNow, cooking, slotCfg })
 
 // ── Desktop day column ────────────────────────────────────────────────────────
 
-function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot, onCookNow, onRemove, cooking }) {
+function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot, onCookNow, onRemove, cooking, readOnly, onOfflineAttempt }) {
   const isNow     = dayIdx === todayIdx
   const dateLabel = formatDayLabel(weekStart, dayIdx)
   const daySlots  = grid[dayIdx] ?? {}
+  const mutedCls  = readOnly ? 'opacity-50 cursor-not-allowed' : ''
 
   return (
     <div
@@ -191,9 +195,10 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot,
                 {items.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => onAddSlot(dayIdx, slotType)}
+                    onClick={() => (readOnly ? onOfflineAttempt() : onAddSlot(dayIdx, slotType))}
+                    aria-disabled={readOnly || undefined}
                     aria-label={`Add another ${cfg.label} on ${DAY_NAMES[dayIdx]}`}
-                    className="w-5 h-5 rounded-full grid place-items-center hover:bg-white/70"
+                    className={`w-5 h-5 rounded-full grid place-items-center hover:bg-white/70 ${mutedCls}`}
                     style={{ color: cfg.text }}
                   >
                     <Plus size={12} strokeWidth={2.5} />
@@ -210,15 +215,18 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot,
                   onRemove={onRemove}
                   onCookNow={onCookNow}
                   cooking={cooking}
+                  readOnly={readOnly}
+                  onOfflineAttempt={onOfflineAttempt}
                 />
               ))}
 
               {items.length === 0 && (
                 <button
                   type="button"
-                  onClick={() => onAddSlot(dayIdx, slotType)}
+                  onClick={() => (readOnly ? onOfflineAttempt() : onAddSlot(dayIdx, slotType))}
+                  aria-disabled={readOnly || undefined}
                   aria-label={`Add ${cfg.label} on ${DAY_NAMES[dayIdx]}`}
-                  className="w-full py-2 rounded-[8px] flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors hover:bg-[var(--saffron-tint)]"
+                  className={`w-full py-2 rounded-[8px] flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${readOnly ? mutedCls : 'hover:bg-[var(--saffron-tint)]'}`}
                   style={{ color: 'var(--ink-muted)' }}
                 >
                   <Plus size={12} strokeWidth={2.2} /> Add
@@ -234,8 +242,9 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot,
 
 // ── Mobile day view — direct planning right inside every slot ────────────────
 
-function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, onRemove, cooking }) {
+function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, onRemove, cooking, readOnly, onOfflineAttempt }) {
   const daySlots = grid[selectedDay] ?? {}
+  const mutedCls = readOnly ? 'opacity-50 cursor-not-allowed' : ''
 
   return (
     <div className="space-y-3">
@@ -257,9 +266,10 @@ function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, 
               <p className="text-sm font-bold" style={{ color: cfg.text }}>{cfg.label}</p>
               <button
                 type="button"
-                onClick={() => onAddSlot(selectedDay, slotType)}
+                onClick={() => (readOnly ? onOfflineAttempt() : onAddSlot(selectedDay, slotType))}
+                aria-disabled={readOnly || undefined}
                 aria-label={`Add ${cfg.label} on ${DAY_NAMES[selectedDay]}`}
-                className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border-[1.5px]"
+                className={`ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border-[1.5px] ${mutedCls}`}
                 style={{
                   background: 'var(--surface)',
                   borderColor: 'var(--ink)',
@@ -309,9 +319,10 @@ function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, 
                     <div className="flex items-center gap-1.5 flex-shrink-0">
                       <button
                         type="button"
-                        onClick={() => onCookNow(slot)}
+                        onClick={() => (readOnly ? onOfflineAttempt() : onCookNow(slot))}
                         disabled={busy}
-                        className="inline-flex items-center gap-1 px-2.5 py-2 rounded-[8px] text-xs font-bold border"
+                        aria-disabled={readOnly || undefined}
+                        className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-[8px] text-xs font-bold border ${mutedCls}`}
                         style={{
                           background: 'var(--brand-tint)',
                           borderColor: 'var(--fresh-soft)',
@@ -324,9 +335,10 @@ function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, 
                       </button>
                       <button
                         type="button"
-                        onClick={() => onRemove(slot.id)}
+                        onClick={() => (readOnly ? onOfflineAttempt() : onRemove(slot.id))}
+                        aria-disabled={readOnly || undefined}
                         aria-label={`Remove ${recipe.title ?? 'meal'}`}
-                        className="p-2 rounded-[8px]"
+                        className={`p-2 rounded-[8px] ${mutedCls}`}
                         style={{ background: 'var(--danger-tint)', color: 'var(--danger)' }}
                       >
                         <Trash2 size={14} />
@@ -339,8 +351,9 @@ function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, 
               {items.length === 0 && (
                 <button
                   type="button"
-                  onClick={() => onAddSlot(selectedDay, slotType)}
-                  className="w-full py-3.5 px-4 rounded-[10px] border border-dashed flex items-center justify-center gap-1.5 text-sm font-semibold transition-colors hover:bg-[var(--saffron-tint)]"
+                  onClick={() => (readOnly ? onOfflineAttempt() : onAddSlot(selectedDay, slotType))}
+                  aria-disabled={readOnly || undefined}
+                  className={`w-full py-3.5 px-4 rounded-[10px] border border-dashed flex items-center justify-center gap-1.5 text-sm font-semibold transition-colors ${readOnly ? mutedCls : 'hover:bg-[var(--saffron-tint)]'}`}
                   style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
                 >
                   <Plus size={15} strokeWidth={2.2} /> Plan {cfg.label.toLowerCase()}
@@ -361,9 +374,31 @@ export default function SchedulePage({ user }) {
   const navigate = useNavigate()
   const toast    = useToast()
   const [weekOffset, setWeekOffset] = useState(0)
-  const { slots: allSlots, grid: rawGrid, weekStart, addSlot, removeSlot, loading } = useMealPlan(user.id, weekOffset)
+  const {
+    slots: allSlots,
+    grid: rawGrid,
+    weekStart,
+    addSlot,
+    removeSlot,
+    loading,
+    fromCache,
+    savedAt,
+    error: planError,
+  } = useMealPlan(user.id, weekOffset)
   const { pending, request: requestRemove } = useDeferredDelete(removeSlot)
   const { saved } = useSavedRecipes(user.id)
+
+  const readOnly = !online || Boolean(fromCache)
+  const notifyOffline = () => {
+    toast({
+      type: 'info',
+      message: 'You’re offline — reconnect to edit your meal plan.',
+      duration: 3000,
+    })
+  }
+  const savedTimeLabel = savedAt
+    ? new Date(savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : null
 
   // Hide meals waiting out their Undo window.
   const grid = useMemo(() => {
@@ -377,6 +412,7 @@ export default function SchedulePage({ user }) {
 
   const [copying, setCopying] = useState(false)
   const copyForward = async () => {
+    if (readOnly) { notifyOffline(); return }
     setCopying(true)
     try {
       const target = shiftWeek(weekStart, 7)
@@ -397,6 +433,7 @@ export default function SchedulePage({ user }) {
       } else {
         const { error } = await addMealPlanSlots(rows)
         if (error) throw new Error(error.message)
+        clearPlannerWeekCache(user.id, target)
         toast({
           type: 'success',
           message: `Copied ${rows.length} meal${rows.length !== 1 ? 's' : ''} to the week of ${dayMonth(target)}.`,
@@ -412,6 +449,7 @@ export default function SchedulePage({ user }) {
   }
 
   const removeWithUndo = (id) => {
+    if (readOnly) { notifyOffline(); return }
     const slot = allSlots.find(x => x.id === id)
     requestRemove(id, slot?.recipe_json?.title ?? 'Meal')
   }
@@ -447,7 +485,13 @@ export default function SchedulePage({ user }) {
     if (recipe?.id) navigate(`/r/${recipe.id}`)
   }
 
+  const handleOpenPicker = (dayIdx, slotType) => {
+    if (readOnly) { notifyOffline(); return }
+    setPicker({ dayIdx, slotType })
+  }
+
   const handlePickMeal = async (dayIdx, slotType, recipe) => {
+    if (readOnly) { notifyOffline(); return }
     await addSlot(dayIdx, slotType, recipe)
     toast({
       type: 'success',
@@ -457,6 +501,7 @@ export default function SchedulePage({ user }) {
   }
 
   const handleCookNow = async (slot) => {
+    if (readOnly) { notifyOffline(); return }
     const recipe = slot.recipe_json ?? {}
     const ings   = recipe.extendedIngredients ?? []
     const plan   = buildDeductionPlan(ings, fridgeItems, staples)
@@ -479,6 +524,10 @@ export default function SchedulePage({ user }) {
     }
   }
 
+  const showOfflineEmpty = !online && !loading && !fromCache && slotCount === 0
+  const showLoadError    = online && !loading && !fromCache && Boolean(planError) && slotCount === 0
+  const showSavedBanner  = readOnly && !loading && Boolean(savedTimeLabel) && (fromCache || slotCount > 0)
+
   return (
     <div className="max-w-6xl mx-auto px-4 pt-5 pb-8 sm:py-8">
 
@@ -499,7 +548,15 @@ export default function SchedulePage({ user }) {
               <ChevronRight size={14} />
             </Button>
           </div>
-          <Button variant="secondary" size="sm" loading={copying} disabled={slotCount === 0} onClick={copyForward}>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={copying}
+            disabled={slotCount === 0}
+            aria-disabled={readOnly || undefined}
+            className={readOnly ? 'opacity-50 !cursor-not-allowed' : ''}
+            onClick={copyForward}
+          >
             Copy week
           </Button>
           <Button variant="secondary" size="sm" onClick={() => navigate('/saved')}>
@@ -508,7 +565,13 @@ export default function SchedulePage({ user }) {
         </>}
       />
 
-      {!online && !loading && slotCount === 0 && (
+      {showSavedBanner && (
+        <p role="status" className="mb-4 text-sm" style={{ color: 'var(--ink-muted)' }}>
+          Offline · showing saved plan from {savedTimeLabel}
+        </p>
+      )}
+
+      {(showOfflineEmpty || showLoadError) && (
         <div className="mb-5">
           <OfflineNotice what="meal plan" />
         </div>
@@ -535,7 +598,7 @@ export default function SchedulePage({ user }) {
         </>
       )}
 
-      {!loading && (
+      {!loading && !showOfflineEmpty && !showLoadError && (
         <>
           {/* ── Desktop 7-column planner board ── */}
           <div className="hidden sm:grid grid-cols-7 gap-2.5">
@@ -547,10 +610,12 @@ export default function SchedulePage({ user }) {
                 todayIdx={todayIdx}
                 grid={grid}
                 onOpenRecipe={handleOpenRecipe}
-                onAddSlot={(d, s) => setPicker({ dayIdx: d, slotType: s })}
+                onAddSlot={handleOpenPicker}
                 onCookNow={handleCookNow}
                 onRemove={removeWithUndo}
                 cooking={cooking}
+                readOnly={readOnly}
+                onOfflineAttempt={notifyOffline}
               />
             ))}
           </div>
@@ -640,16 +705,18 @@ export default function SchedulePage({ user }) {
               selectedDay={mobileDay}
               grid={grid}
               onOpenRecipe={handleOpenRecipe}
-              onAddSlot={(d, s) => setPicker({ dayIdx: d, slotType: s })}
+              onAddSlot={handleOpenPicker}
               onCookNow={handleCookNow}
               onRemove={removeWithUndo}
               cooking={cooking}
+              readOnly={readOnly}
+              onOfflineAttempt={notifyOffline}
             />
           </div>
         </>
       )}
 
-      {picker && (
+      {picker && !readOnly && (
         <PlanMealModal
           userId={user.id}
           dayIdx={picker.dayIdx}
