@@ -19,9 +19,9 @@ const TEETH = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'
 
 function Wordmark({ light = false }) {
   return (
-    <Link to="/" className="flex items-center gap-2" aria-label="Forage home">
-      <Produce name="Tomatoes" size={32} />
-      <span className="text-[30px] leading-none" style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.02em', color: light ? '#fff' : 'var(--ink)' }}>
+    <Link to="/" className="flex items-center gap-1.5 sm:gap-2 shrink-0" aria-label="Forage home">
+      <Produce name="Tomatoes" size={30} className="shrink-0" />
+      <span className="text-[25px] sm:text-[30px] leading-none" style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.02em', color: light ? '#fff' : 'var(--ink)' }}>
         forage
       </span>
     </Link>
@@ -29,16 +29,19 @@ function Wordmark({ light = false }) {
 }
 
 /** Same printed, pressable look as the app's buttons. */
-function CtaLink({ to, children, tone = 'primary', className = '' }) {
+function CtaLink({ to, children, tone = 'primary', compact = false, className = '' }) {
   const tones = {
     primary: { background: 'var(--brand)',   color: '#fff' },
     butter:  { background: 'var(--butter)',  color: 'var(--ink)' },
     paper:   { background: '#fff',           color: 'var(--ink)' },
   }
+  const sizing = compact
+    ? 'px-3 py-1.5 text-[13px] sm:px-5 sm:py-2 sm:text-[15px]'
+    : 'px-7 py-3 text-[17px]'
   return (
     <Link
       to={to}
-      className={`inline-flex items-center justify-center font-bold rounded-full border-2 px-7 py-3 text-[17px] transition-[transform,box-shadow] duration-100 active:translate-y-[2px] ${className}`}
+      className={`inline-flex items-center justify-center font-bold rounded-full border-2 transition-[transform,box-shadow] duration-100 active:translate-y-[2px] ${sizing} ${className}`}
       style={{ ...tones[tone], borderColor: 'var(--ink)', boxShadow: '0 3px 0 var(--ink)' }}
     >
       {children}
@@ -83,11 +86,11 @@ function Hero() {
 
   return (
     <section style={{ background: 'var(--butter)', borderBottom: '2.5px solid var(--ink)' }} aria-labelledby="hero-title">
-      <header className="max-w-6xl mx-auto px-5 h-[76px] flex items-center justify-between">
+      <header className="max-w-6xl mx-auto px-4 sm:px-5 h-[76px] flex items-center justify-between gap-2">
         <Wordmark />
-        <nav className="flex items-center gap-3" aria-label="Account">
-          <Link to="/login" className="px-3 py-2 text-[16px] font-bold underline-offset-4 hover:underline whitespace-nowrap">Sign in</Link>
-          <CtaLink to="/login?mode=signup" className="hidden sm:inline-flex !px-5 !py-2 !text-[15px] whitespace-nowrap">Start your fridge</CtaLink>
+        <nav className="flex items-center gap-1.5 sm:gap-3 shrink-0" aria-label="Account">
+          <Link to="/login" className="px-2 sm:px-3 py-2 text-[14px] sm:text-[16px] font-bold underline-offset-4 hover:underline whitespace-nowrap">Sign in</Link>
+          <CtaLink to="/login?mode=signup" compact className="whitespace-nowrap">Start your fridge</CtaLink>
         </nav>
       </header>
 
