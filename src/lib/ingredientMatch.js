@@ -12,6 +12,20 @@ const COMPOUND_EXACT = new Set([
   'chili pepper', 'chilli pepper', 'jalapeno pepper', 'cayenne pepper',
 ])
 
+// When a multi-word ingredient ends in one of these head nouns, it is a
+// fundamentally different product from its modifier (e.g. "beef broth" != "beef",
+// "olive oil" != "olive", "tomato paste" != "tomato", "garlic powder" != "garlic").
+const DERIVED_HEAD_NOUNS = new Set([
+  'broth', 'stock', 'bouillon', 'soup', 'consomme', 'gravy',
+  'sauce', 'paste', 'puree', 'powder', 'granule', 'seasoning', 'rub', 'mix',
+  'extract', 'essence', 'vinegar', 'wine', 'beer', 'cider', 'water',
+  'oil', 'butter', 'milk', 'cream', 'cheese', 'yogurt', 'yoghurt',
+  'jam', 'jelly', 'syrup', 'glaze', 'wash', 'salt', 'sugar', 'flour', 'starch',
+  'chip', 'cracker', 'noodle', 'pasta', 'bread', 'bun', 'cake', 'cookie',
+  'cube', 'seed', 'flake', 'leaf', 'tea', 'coffee', 'soda', 'ice',
+  'juice', 'zest', 'peel', 'rind', 'drink',
+])
+
 const SYNONYM_GROUPS = [
   new Set([
     'yeast',
@@ -52,6 +66,10 @@ const SYNONYM_GROUPS = [
     'brown onion',
     'white onion',
   ]),
+  new Set([
+    'broth',
+    'stock',
+  ]),
 ]
 
 const CANONICAL_ALIASES = new Map([
@@ -62,15 +80,18 @@ const CANONICAL_ALIASES = new Map([
   ['celery stalk', 'celery'],
 ])
 
-const LEADING_QTY_NOISE = /^\s*(?:to\s+taste|pinch(?:\s+of)?|dash(?:\s+of)?|splash(?:\s+of)?|drizzle(?:\s+of)?|handful(?:\s+of)?)\s+/i
+const LEADING_QTY_NOISE = /^\s*(?:to\s+(?:taste|serve|glaze|garnish|dust|brush|grease|coat|baste|drizzle|top|fry|sprinkle)|for\s+(?:deep\s+|shallow\s+|pan\s+)?(?:frying|brushing|greasing|dusting|serving|garnish(?:ing)?|glazing|basting|coating|drizzling|topping|cooking|roasting|baking|dipping|saut[eé]ing)|garnish(?:\s+with)?|topping|sprinkling|dusting|glaze|frying|serving|basting|brushing|greasing|coating|drizzling|pinch(?:\s+of)?|dash(?:\s+of)?|splash(?:\s+of)?|drizzle(?:\s+of)?|handful(?:\s+of)?|knob(?:\s+of)?|part(?:s)?\s+(?:of\s+)?)\s+/i
 
 export function cleanForMatch(str) {
   if (!str) return ''
   const raw = String(str)
   const head = raw.includes(',') ? raw.split(',')[0].trim() : raw
-  const withoutNotes = (head || raw)
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(LEADING_QTY_NOISE, '')
+  let withoutNotes = (head || raw).replace(/\([^)]*\)/g, ' ')
+  let prev
+  do {
+    prev = withoutNotes
+    withoutNotes = withoutNotes.replace(LEADING_QTY_NOISE, '')
+  } while (withoutNotes !== prev)
   return normalizeIngredient(withoutNotes)
     .replace(/[,;:.!?()[\]]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -95,37 +116,101 @@ function sameSynonymGroup(a, b) {
   return false
 }
 
-export function ingredientMatches(a, b) {
+function hasDerivedHeadMismatch(shorter, longer) {
+  const longTokens = longer.split(' ').filter(Boolean)
+  if (longTokens.length < 2) return false
+  const head = longTokens[longTokens.length - 1]
+  if (!DERIVED_HEAD_NOUNS.has(head)) return false
+  const shortTokens = new Set(shorter.split(' ').filter(Boolean))
+  if (shortTokens.has(head)) return false
+  // Allow "broth" <-> "stock" head-noun equivalence (e.g. "beef broth" <-> "beef stock")
+  if ((head === 'broth' && shortTokens.has('stock')) || (head === 'stock' && shortTokens.has('broth'))) {
+    return false
+  }
+  return true
+}
+
+function matchScore(a, b) {
+  if (!a || !b) return 0
+  const rawA = String(a).toLowerCase().trim()
+  const rawB = String(b).toLowerCase().trim()
+  if (!rawA || !rawB) return 0
+  if (rawA === rawB) return 100
+
   const f = cleanForMatch(a)
   const r = cleanForMatch(b)
-  if (!f || !r) return false
-  if (f === r) return true
+  if (!f || !r) return 0
+  if (f === r) return 90
 
-  // Check canonical aliases (e.g. garlic <-> garlic clove, onion <-> yellow onion)
   const cf = CANONICAL_ALIASES.get(f) ?? f
   const cr = CANONICAL_ALIASES.get(r) ?? r
-  if (cf === cr) return true
+  if (cf === cr) return 80
 
   // Guard pepper spice against bell/chili pepper vegetables before synonym/substring checks
   const isBarePepper = (x) => x === 'pepper' || x === 'black pepper'
   const isVegPepper = (x) =>
     /^(bell|red|green|yellow|orange|sweet|chili|chilli|jalapeno|serrano|poblano)\s+(?:bell\s+)?pepper$/.test(x)
   if ((isBarePepper(f) && isVegPepper(r)) || (isBarePepper(r) && isVegPepper(f))) {
-    return false
+    return 0
   }
 
-  if (sameSynonymGroup(f, r)) return true
+  if (sameSynonymGroup(f, r)) return 70
+
+  // Match "beef broth" <-> "beef stock"
+  const fTokens = f.split(' ')
+  const rTokens = r.split(' ')
+  const fHead = fTokens[fTokens.length - 1]
+  const rHead = rTokens[rTokens.length - 1]
+  if (
+    ((fHead === 'broth' && rHead === 'stock') || (fHead === 'stock' && rHead === 'broth')) &&
+    fTokens.slice(0, -1).join(' ') === rTokens.slice(0, -1).join(' ')
+  ) {
+    return 70
+  }
 
   const rContainsF = ` ${r} `.includes(` ${f} `)
   const fContainsR = ` ${f} `.includes(` ${r} `)
-  if (!rContainsF && !fContainsR) return false
+  if (!rContainsF && !fContainsR) return 0
 
   const longer = f.length >= r.length ? f : r
   const shorter = f.length < r.length ? f : r
   if (COMPOUND_EXACT.has(longer)) {
-    return longer.startsWith(`${shorter} `) || longer === shorter
+    if (!(longer.startsWith(`${shorter} `) || longer === shorter)) return 0
   }
-  return true
+  if (hasDerivedHeadMismatch(shorter, longer)) return 0
+
+  // Prefer closer token-count matches over looser ones
+  const tokenDiff = Math.abs(fTokens.length - rTokens.length)
+  return Math.max(10, 60 - tokenDiff * 10)
+}
+
+export function ingredientMatches(a, b) {
+  return matchScore(a, b) > 0
+}
+
+/**
+ * Return the highest-specificity matching fridge row for an ingredient name,
+ * avoiding arbitrary insertion-order hits (e.g. picking "Beef broth" over "Ground Beef").
+ */
+export function findBestFridgeMatch(ingredientName, fridgeItems = []) {
+  let best = null
+  let bestScore = 0
+  for (const item of fridgeItems) {
+    const score = matchScore(item?.name, ingredientName)
+    if (score > bestScore) {
+      bestScore = score
+      best = item
+    }
+  }
+  return best
+}
+
+export function findAllFridgeMatches(ingredientName, fridgeItems = []) {
+  return fridgeItems
+    .map((item) => ({ item, score: matchScore(item?.name, ingredientName) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item)
 }
 
 export function fridgeContains(ingredientName, fridgeIngredients = []) {

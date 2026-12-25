@@ -7,7 +7,8 @@ import {
   clearShoppingChecks,
 } from '../lib/supabase'
 import { ingredientMatches, canonicalIngredientKey } from '../lib/ingredientMatch'
-import { cleanRecipeTitle, parseIngredientLine } from '../lib/recipeParsing'
+import { cleanRecipeTitle, parseIngredientLine, NON_NUMERIC_UNITS } from '../lib/recipeParsing'
+import { formatQty, mergeShoppingEntry } from '../lib/cookUtils'
 
 /**
  * Shopping list derived from ALL saved recipe + scheduled recipe ingredients.
@@ -66,11 +67,13 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
           .map(ing => {
             const parsed = parseIngredientLine(ing.original || ing.name || '')
             const cleanName = (parsed.name || ing.name || '').trim()
+            const rawUnit = ing.unit || parsed.unit || ''
+            const amount = ing.amount ?? parsed.amount ?? null
             return {
               name:      cleanName,
               original:  ing.original || cleanName || '',
-              amount:    ing.amount ?? parsed.amount ?? null,
-              unit:      ing.unit || parsed.unit || '',
+              amount,
+              unit:      rawUnit,
               _inFridge: inFridge(cleanName),
               _recipeId: recipe.id,
             }
@@ -86,7 +89,7 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
     return map
   }, [savedRecipes, scheduledRecipes, inFridge])
 
-  /** Deduplicated need / have across all recipes — for badge counts */
+  /** Deduplicated need / have across all recipes — preserving and summing quantities */
   const { need, have } = useMemo(() => {
     const needMap = new Map()
     const haveMap = new Map()
@@ -95,10 +98,16 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
         const key    = canonicalIngredientKey(ing.name) || ing.name.toLowerCase()
         const target = ing._inFridge ? haveMap : needMap
         if (target.has(key)) {
-          const existing = target.get(key)
-          if (!existing.recipes.includes(recipeName)) existing.recipes.push(recipeName)
+          mergeShoppingEntry(target.get(key), ing, recipeName)
         } else {
-          target.set(key, { ...ing, recipes: [recipeName] })
+          const isNumeric = ing.amount != null && !NON_NUMERIC_UNITS.has((ing.unit || '').toLowerCase())
+          const display = isNumeric ? formatQty(Number(ing.amount), ing.unit || '') : ''
+          target.set(key, {
+            ...ing,
+            display,
+            quantities: isNumeric ? [{ amount: Number(ing.amount), unit: ing.unit || '', display }] : [],
+            recipes: [recipeName],
+          })
         }
       }
     }

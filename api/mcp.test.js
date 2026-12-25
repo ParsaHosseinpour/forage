@@ -602,38 +602,84 @@ describe('Dec 25 bug-report regressions', () => {
     quality_score: 2,
   }
 
-  it('never deletes salt for "To taste Salt", skips staples consistently, and deducts eggs/flour/butter', async () => {
+  it('never matches derived head-noun items (Ground Beef vs Beef broth, olive vs olive oil, tomato vs tomato paste)', async () => {
+    const { ingredientMatches, findBestFridgeMatch } = await import('../src/lib/ingredientMatch.js')
+    expect(ingredientMatches('Beef broth', 'Ground Beef')).toBe(false)
+    expect(ingredientMatches('Chicken stock', 'Chicken breast')).toBe(false)
+    expect(ingredientMatches('Tomato paste', 'Tomato')).toBe(false)
+    expect(ingredientMatches('Garlic powder', 'Garlic')).toBe(false)
+    expect(ingredientMatches('Olive oil', 'Green Olives')).toBe(false)
+    expect(ingredientMatches('Egg wash', 'Eggs')).toBe(false)
+    expect(ingredientMatches('Beef broth', 'Beef stock')).toBe(true)
+
+    // Even when Beef broth sits ahead of Ground Beef, dry run deducts Ground Beef only
+    const supabase = createMockSupabase({
+      recipes: [EMPANADAS_ROW],
+      fridge: [
+        { id: 'broth', user_id: USER.id, name: 'Beef broth', quantity: 500, unit: 'ml', category: 'pantry' },
+        { id: 'beef', user_id: USER.id, name: 'Ground Beef', quantity: 100, unit: 'g', category: 'protein' },
+      ],
+      staples: [],
+    })
+    const best = findBestFridgeMatch('Ground Beef', supabase.fridge)
+    expect(best.id).toBe('beef')
+
+    const tools = createToolHandlers({ supabase, user: USER })
+    const dry = JSON.parse((await tools.mark_cooked({ recipe_id: 45, dry_run: true })).content[0].text)
+    expect(dry.deductions.some((d) => d.ingredient === 'Beef broth')).toBe(false)
+    expect(dry.deductions.find((d) => d.ingredient === 'Ground Beef')).toMatchObject({
+      action: 'deleted',
+      previous_quantity: 100,
+      deducted_quantity: 500,
+    })
+  })
+
+  it('deducts tracked-quantity staples, converts tsp spices to grams with estimates, and never wipes salt for "To taste"', async () => {
     const supabase = createMockSupabase({
       recipes: [EMPANADAS_ROW],
       fridge: [
         { id: 's1', user_id: USER.id, name: 'Salt', quantity: 50, unit: 'g', category: 'pantry' },
         { id: 'o1', user_id: USER.id, name: 'Onion', quantity: 3, unit: '', category: 'produce' },
-        { id: 'e1', user_id: USER.id, name: 'Eggs', quantity: 6, unit: '', category: 'dairy' },
+        { id: 'e1', user_id: USER.id, name: 'Eggs', quantity: 26, unit: '', category: 'dairy' },
         { id: 'fl1', user_id: USER.id, name: 'All-purpose flour', quantity: 1000, unit: 'g', category: 'grains' },
         { id: 'b1', user_id: USER.id, name: 'Butter', quantity: 250, unit: 'g', category: 'dairy' },
         { id: 'c1', user_id: USER.id, name: 'Cumin', quantity: 50, unit: 'g', category: 'pantry' },
         { id: 'p1', user_id: USER.id, name: 'Paprika', quantity: 50, unit: 'g', category: 'pantry' },
+        { id: 'w1', user_id: USER.id, name: 'Water', quantity: null, unit: '', category: 'pantry' },
       ],
-      staples: ['salt', 'onion'],
+      staples: ['salt', 'onion', 'eggs', 'flour', 'butter', 'water'],
     })
     const tools = createToolHandlers({ supabase, user: USER })
     const dry = JSON.parse((await tools.mark_cooked({ recipe_id: 45, dry_run: true })).content[0].text)
 
-    // Salt and Onion are staples: never deducted or deleted
-    expect(dry.deductions.some((d) => /salt|onion/i.test(d.ingredient))).toBe(false)
-    expect(dry.skipped.some((s) => s.ingredient === 'Salt' && s.reason === 'pantry_staple')).toBe(true)
-    expect(dry.skipped.some((s) => s.ingredient === 'Onion' && s.reason === 'pantry_staple')).toBe(true)
-
-    // Eggs, flour, butter ARE deducted accurately
-    expect(dry.deductions.find((d) => d.ingredient === 'Eggs')).toMatchObject({ deducted_quantity: 4, remaining_quantity: 2 })
+    // Tracked staples deduct cleanly (eggs 26 -> 22, flour 1000 -> 500, butter 250 -> 50, onion 3 -> 1, salt 50 -> 44)
+    expect(dry.deductions.find((d) => d.ingredient === 'Eggs')).toMatchObject({ deducted_quantity: 4, remaining_quantity: 22 })
     expect(dry.deductions.find((d) => d.ingredient === 'All-purpose flour')).toMatchObject({ deducted_quantity: 500, remaining_quantity: 500 })
     expect(dry.deductions.find((d) => d.ingredient === 'Butter')).toMatchObject({ deducted_quantity: 200, remaining_quantity: 50 })
+    expect(dry.deductions.find((d) => d.ingredient === 'Onion')).toMatchObject({ deducted_quantity: 2, remaining_quantity: 1 })
+    expect(dry.deductions.find((d) => d.ingredient === 'Salt')).toMatchObject({
+      action: 'updated',
+      deducted_quantity: 6,
+      remaining_quantity: 44,
+      estimated: true,
+    })
 
-    // Cumin/Paprika (1 tsp vs 50 g) are safely skipped instead of wiped
-    expect(dry.skipped.find((s) => s.ingredient === 'Cumin')).toMatchObject({ reason: 'incompatible_or_missing_units' })
-    expect(dry.skipped.find((s) => s.ingredient === 'Paprika')).toMatchObject({ reason: 'incompatible_or_missing_units' })
+    // Cumin & Paprika (1 tsp vs 50 g) now convert via density table as estimates
+    expect(dry.deductions.find((d) => d.ingredient === 'Cumin')).toMatchObject({
+      action: 'updated',
+      estimated: true,
+      remaining_quantity: 47.9,
+    })
+    expect(dry.deductions.find((d) => d.ingredient === 'Paprika')).toMatchObject({
+      action: 'updated',
+      estimated: true,
+      remaining_quantity: 47.7,
+    })
 
-    // Even when salt is NOT a staple, "To taste Salt" never triggers deletion
+    // Untracked staple (Water with quantity: null) is skipped cleanly as pantry_staple
+    expect(dry.skipped.find((s) => s.ingredient === 'Water')).toMatchObject({ reason: 'pantry_staple' })
+
+    // Even when salt is NOT a staple, "To taste Salt" alone never triggers deletion
     const noStapleTools = createToolHandlers({
       supabase: createMockSupabase({
         recipes: [{ ...EMPANADAS_ROW, ingredient_lines: ['To taste Salt'] }],
@@ -645,6 +691,66 @@ describe('Dec 25 bug-report regressions', () => {
     const saltRes = JSON.parse((await noStapleTools.mark_cooked({ recipe_id: 45, dry_run: true })).content[0].text)
     expect(saltRes.deductions).toHaveLength(0)
     expect(saltRes.skipped[0]).toMatchObject({ ingredient: 'Salt', reason: 'non_numeric_quantity' })
+  })
+
+  it('parses BeaverTails and DB-wide unit typos, hyphenated mixed fractions, and purpose prefixes', async () => {
+    const { parseIngredientLine } = await import('../src/lib/recipeParsing.js')
+    expect(parseIngredientLine('2 parts Yeast')).toMatchObject({ amount: 2, unit: 'part', name: 'Yeast' })
+    expect(parseIngredientLine('6 tblsp Butter')).toMatchObject({ amount: 6, unit: 'tbsp', name: 'Butter' })
+    expect(parseIngredientLine('2-1/2 cups Flour')).toMatchObject({ amount: 2.5, unit: 'cup', name: 'Flour' })
+    expect(parseIngredientLine('for frying Oil')).toMatchObject({ amount: null, unit: 'for frying', name: 'Oil' })
+    expect(parseIngredientLine('garnish Sugar')).toMatchObject({ amount: null, unit: 'garnish', name: 'Sugar' })
+    expect(parseIngredientLine('garnish Lemon')).toMatchObject({ amount: null, unit: 'garnish', name: 'Lemon' })
+    expect(parseIngredientLine('To Glaze Egg')).toMatchObject({ amount: null, unit: 'to glaze', name: 'Egg' })
+    expect(parseIngredientLine('For brushing Milk')).toMatchObject({ amount: null, unit: 'for brushing', name: 'Milk' })
+    expect(parseIngredientLine('Sprinkling Chilli')).toMatchObject({ amount: null, unit: 'sprinkling', name: 'Chilli' })
+    expect(parseIngredientLine('1 knob Butter')).toMatchObject({ amount: 1, unit: 'knob', name: 'Butter' })
+    expect(parseIngredientLine('1 tbls Black Treacle')).toMatchObject({ amount: 1, unit: 'tbsp', name: 'Black Treacle' })
+    expect(parseIngredientLine('1 -2 tsp coarse black pepper')).toMatchObject({ amount: 1, unit: 'tsp', name: 'coarse black pepper' })
+
+    const beavertails = {
+      id: 141,
+      title: 'BeaverTails',
+      cook_time: 30,
+      servings: 6,
+      image_url: 'https://www.themealdb.com/images/media/meals/beavertails.jpg',
+      ingredient_lines: [
+        '1/2 cup Water',
+        '2 parts Yeast',
+        '1/2 cup Sugar',
+        '1/2 cup Milk',
+        '6 tblsp Butter',
+        '2 Eggs',
+        '1 ½ tsp Salt',
+        '2-1/2 cups Flour',
+        'for frying Oil',
+        'garnish Lemon',
+        'garnish Sugar',
+        'garnish Cinnamon',
+      ],
+      instructions: '1. Mix warm water, yeast, and sugar.\n2. Knead with milk, butter, eggs, salt, and flour.',
+      tags: [],
+      quality_score: 2,
+    }
+    const tools = createToolHandlers({
+      supabase: createMockSupabase({
+        recipes: [beavertails],
+        fridge: [
+          { id: 'ye', user_id: USER.id, name: 'Instant Yeast', quantity: 10, unit: 'g', category: 'pantry' },
+          { id: 'oi', user_id: USER.id, name: 'Olive oil', quantity: 500, unit: 'ml', category: 'pantry' },
+          { id: 'bu', user_id: USER.id, name: 'Butter', quantity: 250, unit: 'g', category: 'dairy' },
+          { id: 'su', user_id: USER.id, name: 'Sugar', quantity: 500, unit: 'g', category: 'pantry' },
+        ],
+        staples: ['water', 'salt'],
+      }),
+      user: USER,
+    })
+    const detail = JSON.parse((await tools.get_recipe({ recipe_id: 141 })).content[0].text)
+    const missing = detail.missing.map((i) => i.name)
+    expect(missing).not.toContain('Yeast')
+    expect(missing).not.toContain('Oil')
+    expect(missing).not.toContain('Butter')
+    expect(missing).not.toContain('Sugar')
   })
 
   it('strips quantity words, matches pepper/yeast/oil, splits labeled steps, and estimates chill+bake time', async () => {
@@ -672,7 +778,6 @@ describe('Dec 25 bug-report regressions', () => {
     const tools = createToolHandlers({ supabase, user: USER })
     const detail = JSON.parse((await tools.get_recipe({ recipe_id: 45 })).content[0].text)
 
-    // No quantity words leaked into names
     const allNames = [...detail.have, ...detail.missing].map((i) => i.name)
     expect(allNames).toContain('Cumin')
     expect(allNames).toContain('Pepper')
@@ -680,26 +785,21 @@ describe('Dec 25 bug-report regressions', () => {
     expect(allNames).toContain('Brown Lentils')
     expect(allNames.some((n) => /^(teaspoon|ounces|to taste|drizzle)\b/i.test(n))).toBe(false)
 
-    // Pepper, yeast, and oil are matched instead of falsely missing
     const missingNames = detail.missing.map((i) => i.name)
     expect(missingNames).not.toContain('Pepper')
     expect(missingNames).not.toContain('Active Dry Yeast')
     expect(missingNames).not.toContain('sunflower oil')
 
-    // Quantity-aware score penalizes 100 g / 500 g ground beef
     expect(detail.match_pct).toBeLessThan(80)
     expect(detail.short_ingredients.some((s) => /Ground Beef/i.test(s.name) && s.coverage_pct === 20)).toBe(true)
 
-    // Labeled steps split cleanly and stray "Pro Tips:" removed
     expect(detail.instructions.length).toBeGreaterThanOrEqual(5)
     expect(detail.instructions.some((s) => /^Pro Tips:?$/i.test(s.step))).toBe(false)
     expect(detail.instructions.some((s) => s.step.startsWith('Tip:'))).toBe(true)
-
-    // Duration estimate accounts for 30 min chill + 20-25 min bake (+ 10 min buffer = 65)
     expect(detail.ready_in_minutes).toBeGreaterThanOrEqual(60)
   })
 
-  it('decodes &amp;, strips dangling "(Adopted", and deduplicates carrots on the shopping list', async () => {
+  it('decodes &amp;, strips dangling "(Adopted", deduplicates carrots, and preserves/combines quantities', async () => {
     const supabase = createMockSupabase({
       fridge: [],
       staples: ['black pepper', 'yeast', 'oil'],
@@ -711,9 +811,13 @@ describe('Dec 25 bug-report regressions', () => {
             id: 1039,
             title: 'English Pub Beef &amp; Kidney Stew in Yorkshire Pudding (Adopted',
             extendedIngredients: [
-              { name: 'ounces Carrots', original: '4 ounces Carrots', amount: null, unit: '' },
-              { name: 'Carrot', original: '2 Carrots', amount: 2, unit: '' },
+              { name: 'Carrot', original: 'Carrots', amount: null, unit: '' },
+              { name: 'ounces Carrots', original: '12 ounces Carrots', amount: null, unit: '' },
               { name: 'To taste Pepper', original: 'To taste Pepper', amount: null, unit: '' },
+              { name: 'Flour', original: '200 g Flour', amount: 200, unit: 'g' },
+              { name: 'Flour', original: '100 g Flour', amount: 100, unit: 'g' },
+              { name: 'Garlic', original: '2 Garlic', amount: 2, unit: '' },
+              { name: 'Garlic Clove', original: '50 g Garlic', amount: 50, unit: 'g' },
             ],
           },
         },
@@ -723,7 +827,13 @@ describe('Dec 25 bug-report regressions', () => {
     const list = JSON.parse((await tools.get_shopping_list({ weeks: 2 })).content[0].text)
 
     expect(list.by_recipe[0].label).toBe('English Pub Beef & Kidney Stew in Yorkshire Pudding')
-    expect(list.items).toHaveLength(1)
-    expect(list.items[0].name).toBe('Carrots')
+    const carrots = list.items.find((i) => /carrot/i.test(i.name))
+    expect(carrots).toMatchObject({ amount: 12, unit: 'oz', display: '12 oz' })
+
+    const flour = list.items.find((i) => /flour/i.test(i.name))
+    expect(flour).toMatchObject({ amount: 300, unit: 'g', display: '300 g' })
+
+    const garlic = list.items.find((i) => /garlic/i.test(i.name))
+    expect(garlic.display).toBe('2 + 50 g')
   })
 })

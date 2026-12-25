@@ -3,8 +3,10 @@
  *
  * Single source of truth for:
  *   - Decoding HTML entities and dangling truncated parens in recipe titles
- *   - Parsing messy ingredient lines (spelled-out units, parentheticals,
- *     "To taste", "Pinch", "Drizzle", size/prep words)
+ *   - Parsing messy ingredient lines (unit typos like tblsp/tbls/tbs,
+ *     "2 parts Yeast", hyphenated mixed numbers "2-1/2 cups", parentheticals,
+ *     purpose phrases like "for frying Oil" / "garnish Sugar" / "To Glaze Egg",
+ *     size/prep words)
  *   - Parsing recipe instructions (numbered, STEP N, labeled single-line headers,
  *     stripping stray "Pro Tips:" headers)
  *   - Estimating cook time from explicit durations when DB cook_time is null
@@ -42,15 +44,15 @@ const FRACS = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 0.333, '⅔': 0.667, '
 
 const UNIT_CANONICAL = {
   kg: 'kg', kilogram: 'kg', kilograms: 'kg',
-  g: 'g', gram: 'g', grams: 'g', gr: 'g',
+  g: 'g', gm: 'g', gms: 'g', gr: 'g', gram: 'g', grams: 'g',
   oz: 'oz', ounce: 'oz', ounces: 'oz',
   lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb',
   'fl oz': 'fl oz', 'fluid ounce': 'fl oz', 'fluid ounces': 'fl oz',
   ml: 'ml', milliliter: 'ml', millilitre: 'ml', milliliters: 'ml', millilitres: 'ml',
-  l: 'L', liter: 'L', litre: 'L', liters: 'L', litres: 'L',
+  l: 'L', ltr: 'L', liter: 'L', litre: 'L', liters: 'L', litres: 'L',
   cup: 'cup', cups: 'cup',
-  tbsp: 'tbsp', tbs: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp',
-  tsp: 'tsp', ts: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
+  tbsp: 'tbsp', tbsps: 'tbsp', tbs: 'tbsp', tbl: 'tbsp', tbls: 'tbsp', tblsp: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp',
+  tsp: 'tsp', tsps: 'tsp', ts: 'tsp', teasp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
   quart: 'quart', quarts: 'quart',
   pint: 'pint', pints: 'pint',
   piece: 'piece', pieces: 'piece', pc: 'piece', pcs: 'piece',
@@ -61,8 +63,21 @@ const UNIT_CANONICAL = {
   jar: 'jar', jars: 'jar',
   bag: 'bag', bags: 'bag',
   head: 'head', heads: 'head',
+  bulb: 'bulb', bulbs: 'bulb',
   stalk: 'stalk', stalks: 'stalk',
+  rib: 'rib', ribs: 'rib',
+  stem: 'stem', stems: 'stem',
   sprig: 'sprig', sprigs: 'sprig',
+  leaf: 'leaf', leaves: 'leaf',
+  wedge: 'wedge', wedges: 'wedge',
+  ear: 'ear', ears: 'ear',
+  pod: 'pod', pods: 'pod',
+  part: 'part', parts: 'part',
+  knob: 'knob', knobs: 'knob',
+  pat: 'pat', pats: 'pat',
+  scoop: 'scoop', scoops: 'scoop',
+  dollop: 'dollop', dollops: 'dollop',
+  squeeze: 'squeeze', squeezes: 'squeeze',
   handful: 'handful', handfuls: 'handful',
   pinch: 'pinch', pinches: 'pinch',
   dash: 'dash', dashes: 'dash',
@@ -72,9 +87,16 @@ const UNIT_CANONICAL = {
   sheet: 'sheet', sheets: 'sheet',
   rasher: 'rasher', rashers: 'rasher',
   fillet: 'fillet', fillets: 'fillet',
+  strip: 'strip', strips: 'strip',
+  link: 'link', links: 'link',
+  block: 'block', blocks: 'block',
+  bar: 'bar', bars: 'bar',
   pack: 'pack', packs: 'pack',
   package: 'package', packages: 'package',
-  packet: 'packet', packets: 'packet',
+  packet: 'packet', packets: 'packet', pkt: 'packet', pkg: 'packet',
+  envelope: 'envelope', envelopes: 'envelope',
+  sachet: 'sachet', sachets: 'sachet',
+  pouch: 'pouch', pouches: 'pouch',
   box: 'box', boxes: 'box',
   bottle: 'bottle', bottles: 'bottle',
   stick: 'stick', sticks: 'stick',
@@ -86,17 +108,33 @@ const UNIT_PATTERN = Object.keys(UNIT_CANONICAL)
   .map((u) => u.replace(/\s+/g, '\\s+'))
   .join('|')
 
+// Check hyphenated mixed numbers ("2-1/2 cups") BEFORE range matching ("1 -2 tsp").
+const HYPHEN_MIXED_RE = /^(\d+)\s*[-–—]\s*(\d+\/\d+|[½¼¾⅓⅔⅛])\s*/
 const NUM_TOKEN = '(?:\\d+\\s+[\\d/½¼¾⅓⅔⅛]+|\\d+[½¼¾⅓⅔⅛]|\\d+/\\d+|\\d+(?:\\.\\d+)?|[½¼¾⅓⅔⅛])'
 const LEADING_QTY_RE = new RegExp(`^(${NUM_TOKEN})(?:\\s*[-–—]\\s*${NUM_TOKEN})?\\s*`, 'i')
 const LEADING_UNIT_RE = new RegExp(`^(${UNIT_PATTERN})\\b\\.?\\s*`, 'i')
-const NON_NUMERIC_MEASURE_RE = /^(to\s+taste|as\s+needed|for\s+serving|for\s+garnish|pinch(?:es)?|dash(?:es)?|splash(?:es)?|drizzle(?:s)?|handful(?:s)?|generous\s+pinch)\b\s*/i
-const SIZE_MODIFIER_RE = /^(?:extra[\s-]+large|large|medium|small|heaping|rounded|scant|level|about|approx\.?|roughly)\s+/i
+const NON_NUMERIC_MEASURE_RE = /^(?:a\s+)?(to\s+(?:taste|serve|glaze|garnish|dust|brush|grease|coat|baste|drizzle|top|fry|sprinkle)|for\s+(?:deep\s+|shallow\s+|pan\s+)?(?:frying|brushing|greasing|dusting|serving|garnish(?:ing)?|glazing|basting|coating|drizzling|topping|cooking|roasting|baking|dipping|saut[eé]ing)|as\s+needed|garnish(?:\s+with)?|topping|sprinkling|dusting|glaze|frying|serving|basting|brushing|greasing|coating|drizzling|generous\s+pinch|pinch(?:es)?(?:\s+of)?|dash(?:es)?(?:\s+of)?|splash(?:es)?(?:\s+of)?|drizzle(?:s)?(?:\s+of)?|handful(?:s)?(?:\s+of)?|knob(?:\s+of)?|squeeze(?:\s+of)?|dollop(?:\s+of)?)\b\s*/i
+const SIZE_MODIFIER_RE = /^(?:extra[\s-]+large|large|medium|small|heaping|heaped|rounded|scant|level|about|approx\.?|roughly)\s+/i
 const LEADING_PARENS_RE = /^\([^)]*\)\s*/
 const NOISE_PREFIX_RE = /^(?:of|the|a|an|some|into|for|with|about|finely|roughly|coarsely|thinly|thickly|lightly|freshly|peeled|seeded|cored|trimmed|chopped|diced|sliced|minced|grated|crushed|shredded|melted|softened|beaten|whisked|and)\s+/i
 
 export const NON_NUMERIC_UNITS = new Set([
-  'to taste', 'as needed', 'for serving', 'for garnish',
-  'pinch', 'dash', 'splash', 'drizzle', 'generous pinch',
+  'to taste', 'as needed',
+  'to serve', 'for serving', 'serving',
+  'to garnish', 'for garnish', 'for garnishing', 'garnish', 'garnish with',
+  'to glaze', 'for glazing', 'glaze',
+  'to dust', 'for dusting', 'dusting',
+  'to brush', 'for brushing', 'brushing',
+  'to grease', 'for greasing', 'greasing',
+  'to coat', 'for coating', 'coating',
+  'to baste', 'for basting', 'basting',
+  'to drizzle', 'for drizzling', 'drizzle',
+  'to top', 'for topping', 'topping',
+  'to fry', 'for frying', 'for deep frying', 'for shallow frying', 'for pan frying', 'frying',
+  'to sprinkle', 'sprinkling',
+  'for cooking', 'for roasting', 'for baking', 'for dipping', 'for sauteing', 'for sautéing',
+  'pinch', 'dash', 'splash', 'generous pinch', 'knob', 'squeeze', 'dollop',
+  'part',
 ])
 
 function parseNumberToken(token) {
@@ -154,14 +192,27 @@ export function parseIngredientLine(line) {
   const raw = decodeHtmlEntities(String(line)).replace(/\s+/g, ' ').trim()
   if (!raw) return { amount: null, unit: '', name: '' }
 
-  // Case 1: Leading numeric quantity ("1 teaspoon Cumin", "12 ounces (340g) Brown Lentils", "2 chopped Onion")
-  const numMatch = raw.match(LEADING_QTY_RE)
-  if (numMatch) {
-    const amountVal = parseNumberToken(numMatch[1])
-    let rest = raw.slice(numMatch[0].length).trim()
+  // Case 1a: Hyphenated mixed number ("2-1/2 cups Flour")
+  let amountVal = NaN
+  let rest = raw
+  const mixedMatch = raw.match(HYPHEN_MIXED_RE)
+  if (mixedMatch) {
+    const whole = parseFloat(mixedMatch[1])
+    const frac = parseNumberToken(mixedMatch[2])
+    amountVal = (Number.isNaN(whole) ? 0 : whole) + (Number.isNaN(frac) ? 0 : frac)
+    rest = raw.slice(mixedMatch[0].length).trim()
+  } else {
+    // Case 1b: Leading numeric quantity ("1 teaspoon Cumin", "6 tblsp Butter", "1 -2 tsp pepper", "2 parts Yeast")
+    const numMatch = raw.match(LEADING_QTY_RE)
+    if (numMatch) {
+      amountVal = parseNumberToken(numMatch[1])
+      rest = raw.slice(numMatch[0].length).trim()
+    }
+  }
+
+  if (!Number.isNaN(amountVal)) {
     let unit = ''
 
-    // Optional size modifier before unit (rare, e.g. "2 large cloves garlic")
     const sizeBeforeUnit = rest.match(SIZE_MODIFIER_RE)
     if (sizeBeforeUnit) {
       rest = rest.slice(sizeBeforeUnit[0].length).trim()
@@ -174,21 +225,24 @@ export function parseIngredientLine(line) {
     }
 
     const cleanedName = stripLeadingNoise(rest)
-    // Preserve unit-bearing "To taste" if it ever follows a measure; otherwise clean name
     return {
-      amount: Number.isNaN(amountVal) ? null : Math.round(amountVal * 1000) / 1000,
+      amount: Math.round(amountVal * 1000) / 1000,
       unit,
       name: cleanedName || raw,
     }
   }
 
-  // Case 2: Non-numeric leading measure ("To taste Salt", "Pinch Salt", "Drizzle (for cooking) sunflower oil")
+  // Case 2: Non-numeric leading measure or purpose ("To taste Salt", "for frying Oil", "garnish Sugar", "To Glaze Egg")
   const phraseMatch = raw.match(NON_NUMERIC_MEASURE_RE)
   if (phraseMatch) {
-    const phraseUnit = phraseMatch[1].toLowerCase().replace(/\s+/g, ' ').trim()
+    const phraseUnit = phraseMatch[1]
+      .toLowerCase()
+      .replace(/\s+of$/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
     const normalizedUnit = UNIT_CANONICAL[phraseUnit] ?? phraseUnit
-    const rest = raw.slice(phraseMatch[0].length).trim()
-    const cleanedName = stripLeadingNoise(rest)
+    const afterPhrase = raw.slice(phraseMatch[0].length).trim()
+    const cleanedName = stripLeadingNoise(afterPhrase)
     if (cleanedName) {
       return {
         amount: null,
@@ -306,7 +360,6 @@ export function estimateCookTime(steps = [], rawText = '') {
       }
     }
     if (matches > 0 && totalExplicit >= 10) {
-      // Add a small active prep buffer when explicit cook/chill durations exist
       const withPrep = totalExplicit + 10
       return Math.round(Math.min(240, Math.max(10, withPrep)) / 5) * 5
     }

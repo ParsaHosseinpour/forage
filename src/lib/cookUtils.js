@@ -1,5 +1,5 @@
 import { parseIngredientLine, NON_NUMERIC_UNITS } from './recipeParsing.js'
-import { ingredientMatches } from './ingredientMatch.js'
+import { ingredientMatches, findBestFridgeMatch, findAllFridgeMatches } from './ingredientMatch.js'
 
 /**
  * Forage — Cook It deduction utilities.
@@ -130,11 +130,100 @@ const TYPICAL_VOLUMES_ML = [
   { key: 'tin',               ml: 400 },
 ]
 
+// Standard culinary densities (g per ml) for volume ↔ weight estimates
+// (e.g. "1 tsp cumin" vs "50 g cumin" or "1 cup flour" vs "500 g flour").
+// Longest key wins via whole-word matching; always marked isEstimated: true.
+const DENSITY_G_PER_ML = [
+  // Spices & seasonings (ordered longest-first)
+  { key: 'chilli powder', gPerMl: 0.50 },
+  { key: 'chili powder',  gPerMl: 0.50 },
+  { key: 'curry powder',  gPerMl: 0.42 },
+  { key: 'garlic powder', gPerMl: 0.62 },
+  { key: 'onion powder',  gPerMl: 0.48 },
+  { key: 'black pepper',  gPerMl: 0.46 },
+  { key: 'white pepper',  gPerMl: 0.46 },
+  { key: 'cayenne',       gPerMl: 0.36 },
+  { key: 'pepper flakes', gPerMl: 0.36 },
+  { key: 'kosher salt',   gPerMl: 0.60 },
+  { key: 'sea salt',      gPerMl: 1.00 },
+  { key: 'salt',          gPerMl: 1.20 },
+  { key: 'baking powder', gPerMl: 0.92 },
+  { key: 'baking soda',   gPerMl: 0.96 },
+  { key: 'turmeric',      gPerMl: 0.60 },
+  { key: 'cinnamon',      gPerMl: 0.52 },
+  { key: 'paprika',       gPerMl: 0.46 },
+  { key: 'sumac',         gPerMl: 0.46 },
+  { key: 'pepper',        gPerMl: 0.46 },
+  { key: 'nutmeg',        gPerMl: 0.44 },
+  { key: 'cumin',         gPerMl: 0.42 },
+  { key: 'clove',         gPerMl: 0.42 },
+  { key: 'cloves',        gPerMl: 0.42 },
+  { key: 'cardamom',      gPerMl: 0.40 },
+  { key: 'allspice',      gPerMl: 0.38 },
+  { key: 'coriander',     gPerMl: 0.36 },
+  { key: 'ginger',        gPerMl: 0.36 },
+  { key: 'saffron',       gPerMl: 0.14 },
+  // Dried herbs (~1.2 g/tsp)
+  { key: 'oregano',       gPerMl: 0.24 },
+  { key: 'thyme',         gPerMl: 0.24 },
+  { key: 'rosemary',      gPerMl: 0.24 },
+  { key: 'basil',         gPerMl: 0.24 },
+  { key: 'parsley',       gPerMl: 0.24 },
+  { key: 'dill',          gPerMl: 0.24 },
+  { key: 'mint',          gPerMl: 0.24 },
+  { key: 'sage',          gPerMl: 0.24 },
+  // Baking, sugars, grains
+  { key: 'powdered sugar', gPerMl: 0.50 },
+  { key: 'icing sugar',    gPerMl: 0.50 },
+  { key: 'brown sugar',    gPerMl: 0.83 },
+  { key: 'caster sugar',   gPerMl: 0.85 },
+  { key: 'sugar',          gPerMl: 0.85 },
+  { key: 'cornstarch',     gPerMl: 0.54 },
+  { key: 'cornflour',      gPerMl: 0.54 },
+  { key: 'yeast',          gPerMl: 0.62 },
+  { key: 'cocoa',          gPerMl: 0.36 },
+  { key: 'flour',          gPerMl: 0.50 },
+  { key: 'rice',           gPerMl: 0.78 },
+  { key: 'couscous',       gPerMl: 0.72 },
+  { key: 'quinoa',         gPerMl: 0.71 },
+  { key: 'breadcrumbs',    gPerMl: 0.45 },
+  { key: 'panko',          gPerMl: 0.25 },
+  { key: 'oats',           gPerMl: 0.38 },
+  // Fats, sweeteners, condiments, liquids
+  { key: 'peanut butter',  gPerMl: 1.06 },
+  { key: 'tahini',         gPerMl: 1.06 },
+  { key: 'butter',         gPerMl: 0.95 },
+  { key: 'shortening',     gPerMl: 0.85 },
+  { key: 'lard',           gPerMl: 0.85 },
+  { key: 'oil',            gPerMl: 0.91 },
+  { key: 'honey',          gPerMl: 1.42 },
+  { key: 'maple syrup',    gPerMl: 1.33 },
+  { key: 'syrup',          gPerMl: 1.38 },
+  { key: 'molasses',       gPerMl: 1.42 },
+  { key: 'treacle',        gPerMl: 1.42 },
+  { key: 'tomato paste',   gPerMl: 1.08 },
+  { key: 'mustard',        gPerMl: 1.05 },
+  { key: 'mayonnaise',     gPerMl: 0.92 },
+  { key: 'mayo',           gPerMl: 0.92 },
+  { key: 'soy sauce',      gPerMl: 1.05 },
+  { key: 'sour cream',     gPerMl: 1.00 },
+  { key: 'yogurt',         gPerMl: 1.00 },
+  { key: 'yoghurt',        gPerMl: 1.00 },
+  { key: 'cream',          gPerMl: 1.00 },
+  { key: 'buttermilk',     gPerMl: 1.00 },
+  { key: 'milk',           gPerMl: 1.03 },
+  { key: 'vinegar',        gPerMl: 1.01 },
+  { key: 'broth',          gPerMl: 1.00 },
+  { key: 'stock',          gPerMl: 1.00 },
+  { key: 'water',          gPerMl: 1.00 },
+  { key: 'wine',           gPerMl: 0.99 },
+  { key: 'juice',          gPerMl: 1.03 },
+]
+
 // ── Lookup helpers ────────────────────────────────────────────────────────────
 
 function lookupTypicalWeight(ingName) {
-  const n = ingName.toLowerCase()
-  // Longest key first so more-specific entries win
+  const n = (ingName || '').toLowerCase()
   for (const { key, g } of TYPICAL_WEIGHTS_G) {
     if (n.includes(key)) return g
   }
@@ -142,9 +231,21 @@ function lookupTypicalWeight(ingName) {
 }
 
 function lookupTypicalVolume(ingName) {
-  const n = ingName.toLowerCase()
+  const n = (ingName || '').toLowerCase()
   for (const { key, ml } of TYPICAL_VOLUMES_ML) {
     if (n.includes(key)) return ml
+  }
+  return null
+}
+
+function lookupDensityGPerMl(ingName) {
+  const n = (ingName || '').toLowerCase().replace(/[-‐‑–—]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!n) return null
+  const isVegPepper = /\b(bell|red|green|yellow|orange|sweet|jalapeno|serrano|poblano)\s+(?:bell\s+)?pepper\b/.test(n)
+  const padded = ` ${n} `
+  for (const { key, gPerMl } of DENSITY_G_PER_ML) {
+    if (key === 'pepper' && isVegPepper) continue
+    if (padded.includes(` ${key} `)) return { gPerMl, key }
   }
   return null
 }
@@ -155,15 +256,15 @@ function lookupTypicalVolume(ingName) {
  * Convert `amount recipeUnit` into `fridgeUnit` scale.
  *
  * Returns:
- *   { value: number, isEstimated: false }  — exact conversion
- *   { value: number, isEstimated: true  }  — estimated via typical weight/volume
- *   null                                   — genuinely incompatible, no estimate
+ *   { value: number, isEstimated: false }        — exact conversion
+ *   { value: number, isEstimated: true, note? }  — estimated via typical weight/volume/density
+ *   null                                         — genuinely incompatible, no estimate
  */
 export function convertUnits(amount, recipeUnit, fridgeUnit, ingName) {
   const ru = (recipeUnit || '').toLowerCase().trim()
   const fu = (fridgeUnit || '').toLowerCase().trim()
   const exact = (v) => ({ value: v, isEstimated: false })
-  const est   = (v) => ({ value: v, isEstimated: true  })
+  const est   = (v, note = null) => (note ? { value: v, isEstimated: true, note } : { value: v, isEstimated: true })
 
   // ── Identical ──────────────────────────────────────────────────────────────
   if (ru === fu) return exact(amount)
@@ -183,26 +284,40 @@ export function convertUnits(amount, recipeUnit, fridgeUnit, ingName) {
   const gPerPiece = lookupTypicalWeight(ingName)
 
   if (COUNT_UNITS.has(ru) && TO_GRAMS[fu] && gPerPiece != null) {
-    // "2 chicken breasts" → g → fridge unit
-    return est((amount * gPerPiece) / TO_GRAMS[fu])
+    return est((amount * gPerPiece) / TO_GRAMS[fu], `~${gPerPiece}g per piece`)
   }
   if (TO_GRAMS[ru] && COUNT_UNITS.has(fu) && gPerPiece != null) {
-    // "500g chicken" → pieces
-    return est((amount * TO_GRAMS[ru]) / gPerPiece)
+    return est((amount * TO_GRAMS[ru]) / gPerPiece, `~${gPerPiece}g per piece`)
   }
 
   // ── Cross-dimensional: count ↔ volume ──────────────────────────────────────
   const mlPerPiece = lookupTypicalVolume(ingName)
 
   if (COUNT_UNITS.has(ru) && TO_ML[fu] && mlPerPiece != null) {
-    return est((amount * mlPerPiece) / TO_ML[fu])
+    return est((amount * mlPerPiece) / TO_ML[fu], `~${mlPerPiece}ml per unit`)
   }
   if (TO_ML[ru] && COUNT_UNITS.has(fu) && mlPerPiece != null) {
-    return est((amount * TO_ML[ru]) / mlPerPiece)
+    return est((amount * TO_ML[ru]) / mlPerPiece, `~${mlPerPiece}ml per unit`)
+  }
+
+  // ── Cross-dimensional: volume ↔ weight via culinary density ────────────────
+  const density = lookupDensityGPerMl(ingName)
+  if (density) {
+    const { gPerMl } = density
+    if (TO_ML[ru] && TO_GRAMS[fu]) {
+      const ml = amount * TO_ML[ru]
+      const g = ml * gPerMl
+      const gPerUnit = parseFloat((TO_ML[ru] * gPerMl).toFixed(1))
+      return est(g / TO_GRAMS[fu], `~${gPerUnit}g per ${ru} (estimate)`)
+    }
+    if (TO_GRAMS[ru] && TO_ML[fu]) {
+      const g = amount * TO_GRAMS[ru]
+      const ml = g / gPerMl
+      return est(ml / TO_ML[fu], `~${gPerMl}g/ml (estimate)`)
+    }
   }
 
   // ── Unresolvable ───────────────────────────────────────────────────────────
-  // e.g. count ingredient not in lookup table, or weight vs volume
   return null
 }
 
@@ -211,8 +326,6 @@ export function convertUnits(amount, recipeUnit, fridgeUnit, ingName) {
 export function extractIngredientQty(ing) {
   if (!ing) return { amount: null, unit: '', name: '' }
 
-  // Even when amount is provided, re-parse `original`/`name` if unit is empty
-  // and the text carries a leading unit or "to taste" qualifier (older snapshots).
   if (ing.amount !== undefined && ing.amount !== null) {
     const parsedName = parseIngredientLine(ing.name || ing.original || '')
     const unit = (ing.unit || parsedName.unit || '').toLowerCase().trim()
@@ -242,12 +355,10 @@ export function computeIngredientCoverage(ing, fridgeItems = [], pantryStaples =
   const { amount: recipeAmount, unit: recipeUnit, name: ingName } = extractIngredientQty(ing)
   if (!ingName) return { coverage: 1, haveQty: null, neededQty: null, unit: '' }
 
-  if (pantryStaples.some(s => ingredientMatches(s, ingName))) {
-    return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
-  }
-
-  const matching = fridgeItems.filter(f => ingredientMatches(f.name, ingName))
+  const isStaple = pantryStaples.some(s => ingredientMatches(s, ingName))
+  const matching = findAllFridgeMatches(ingName, fridgeItems)
   if (matching.length === 0) {
+    if (isStaple) return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
     return { coverage: 0, haveQty: 0, neededQty: recipeAmount, unit: recipeUnit }
   }
 
@@ -255,42 +366,38 @@ export function computeIngredientCoverage(ing, fridgeItems = [], pantryStaples =
     return { coverage: 1, haveQty: null, neededQty: null, unit: recipeUnit }
   }
 
-  // Sum compatible quantities across matching fridge rows in the first row's unit.
-  let totalHave = 0
-  let requiredInUnit = null
-  let refUnit = ''
-  let comparableFound = false
-
-  for (const row of matching) {
-    if (row.quantity == null) {
-      return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
-    }
-    const rowQty = Number(row.quantity)
-    const rowUnit = (row.unit || '').toLowerCase().trim()
-    if (!Number.isFinite(rowQty)) continue
-
-    if (!comparableFound) {
-      const conv = convertUnits(recipeAmount, recipeUnit, rowUnit, ingName)
-      if (!conv || conv.value <= 0) continue
-      comparableFound = true
-      refUnit = rowUnit
-      requiredInUnit = conv.value
-      totalHave += rowQty
-    } else {
-      const convRow = convertUnits(rowQty, rowUnit, refUnit, ingName)
-      if (convRow) totalHave += convRow.value
-    }
-  }
-
-  if (!comparableFound || requiredInUnit === null || requiredInUnit <= 0) {
+  // Only combine rows matching the best specificity tier (e.g. avoid summing unrelated rows)
+  const bestRow = matching[0]
+  const bestIsStaple = isStaple || pantryStaples.some(s => ingredientMatches(s, bestRow.name))
+  if (bestRow.quantity == null) {
     return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
   }
 
-  const coverage = Math.min(1, Math.max(0, totalHave / requiredInUnit))
+  const refUnit = (bestRow.unit || '').toLowerCase().trim()
+  const reqConv = convertUnits(recipeAmount, recipeUnit, refUnit, ingName)
+  if (!reqConv || reqConv.value <= 0) {
+    return { coverage: 1, haveQty: null, neededQty: recipeAmount, unit: recipeUnit }
+  }
+
+  // Sum compatible quantities across matching fridge rows that share the best row's base identity
+  let totalHave = Number(bestRow.quantity)
+  for (let i = 1; i < matching.length; i += 1) {
+    const row = matching[i]
+    if (row.quantity == null) continue
+    if (!ingredientMatches(row.name, bestRow.name)) continue
+    const convRow = convertUnits(Number(row.quantity), (row.unit || '').toLowerCase().trim(), refUnit, ingName)
+    if (convRow) totalHave += convRow.value
+  }
+
+  const coverage = Math.min(1, Math.max(0, totalHave / reqConv.value))
+  // If user explicitly tracks a staple below what's needed, still show shortfall
+  if (bestIsStaple && coverage >= 1) {
+    return { coverage: 1, haveQty: parseFloat(totalHave.toFixed(2)), neededQty: parseFloat(reqConv.value.toFixed(2)), unit: refUnit }
+  }
   return {
     coverage: parseFloat(coverage.toFixed(3)),
     haveQty: parseFloat(totalHave.toFixed(2)),
-    neededQty: parseFloat(requiredInUnit.toFixed(2)),
+    neededQty: parseFloat(reqConv.value.toFixed(2)),
     unit: refUnit,
   }
 }
@@ -300,17 +407,18 @@ export function computeIngredientCoverage(ing, fridgeItems = [], pantryStaples =
 /**
  * Build a deduction plan for a recipe against the current fridge inventory.
  *
- * Each plan item:
- *   fridgeItem   — the matched fridge row
- *   recipeQty    — { amount, unit } as stated in the recipe
- *   deductedQty  — amount to remove, expressed in the fridge's unit
- *   remaining    — fridgeQty - deductedQty
- *   willDelete   — true ONLY if canCompute && remaining ≤ 0
- *   canCompute   — true if deductedQty is a real number
- *   isEstimated  — true if the deduction used a typical weight/volume estimate
- *   typicalNote  — human-readable explanation of the estimate (e.g. "~200g/piece")
+ * By default (`deductTrackedStaples: true`), pantry staples that the user
+ * explicitly tracks in `fridge_items` WITH a numeric quantity are still
+ * deducted when a recipe specifies a numeric quantity (while non-numeric
+ * lines like "To taste Salt" or "garnish Sugar" are never auto-deleted).
+ * Untracked or absent pantry staples are skipped cleanly.
  */
-export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples = []) {
+export function buildDeductionPlan(
+  recipeIngredients,
+  fridgeItems,
+  pantryStaples = [],
+  { deductTrackedStaples = true } = {},
+) {
   const isStaple = (name) => pantryStaples.some(s => ingredientMatches(s, name))
   const plan = []
   const indexByFridgeId = new Map()
@@ -318,19 +426,22 @@ export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples
   for (const ing of recipeIngredients) {
     const { amount: recipeAmount, unit: recipeUnit, name: ingName } = extractIngredientQty(ing)
     if (!ingName) continue
-    if (isStaple(ingName)) continue
 
-    // Normalized word-boundary + synonym match against fridge
-    const fridgeItem = fridgeItems.find(f => ingredientMatches(f.name, ingName))
+    const fridgeItem = findBestFridgeMatch(ingName, fridgeItems)
     if (!fridgeItem) continue
-    // If the matched fridge item itself is marked as a pantry staple, leave it alone
-    if (isStaple(fridgeItem.name)) continue
 
-    const fridgeQty      = fridgeItem.quantity != null ? Number(fridgeItem.quantity) : null
+    const fridgeQty = fridgeItem.quantity != null ? Number(fridgeItem.quantity) : null
+    const stapleMatch = isStaple(ingName) || isStaple(fridgeItem.name)
+
+    // Skip staples when untracked or when caller opts out of deducting tracked staples
+    if (stapleMatch && (!deductTrackedStaples || fridgeQty === null)) {
+      continue
+    }
+
     const fridgeUnit     = (fridgeItem.unit || '').toLowerCase().trim()
     const recipeUnitNorm = (recipeUnit || '').toLowerCase().trim()
 
-    // Non-numeric recipe measure ("To taste", "Pinch", etc.) or missing qty:
+    // Non-numeric recipe measure ("To taste", "Pinch", "for frying", "garnish", etc.) or missing qty:
     // NEVER auto-delete the user's fridge row.
     if (fridgeQty === null || recipeAmount === null || NON_NUMERIC_UNITS.has(recipeUnitNorm)) {
       if (!indexByFridgeId.has(fridgeItem.id)) {
@@ -368,9 +479,9 @@ export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples
       continue
     }
 
-    const { value: deductedQty, isEstimated } = result
+    const { value: deductedQty, isEstimated, note } = result
+    const typicalNote = isEstimated ? (note || null) : null
 
-    // If an earlier line already targeted this fridge row, accumulate deductions
     if (indexByFridgeId.has(fridgeItem.id)) {
       const existing = plan[indexByFridgeId.get(fridgeItem.id)]
       if (existing.canCompute) {
@@ -380,17 +491,10 @@ export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples
         existing.remaining   = parseFloat(nextRemaining.toFixed(4))
         existing.willDelete  = nextRemaining <= 0
         existing.isEstimated = existing.isEstimated || isEstimated
+        existing.typicalNote = existing.typicalNote || typicalNote
         continue
       }
-      // Replace an earlier non-computable entry (e.g. "to taste Salt") with the real qty
       const remaining = fridgeQty - deductedQty
-      let typicalNote = null
-      if (isEstimated) {
-        const gpp = lookupTypicalWeight(ingName)
-        const mpp = lookupTypicalVolume(ingName)
-        if (gpp != null) typicalNote = `~${gpp}g per piece`
-        else if (mpp != null) typicalNote = `~${mpp}ml per unit`
-      }
       plan[indexByFridgeId.get(fridgeItem.id)] = {
         fridgeItem,
         recipeQty:   { amount: recipeAmount, unit: recipeUnit },
@@ -405,15 +509,6 @@ export function buildDeductionPlan(recipeIngredients, fridgeItems, pantryStaples
     }
 
     const remaining = fridgeQty - deductedQty
-
-    // Build a human note for estimates
-    let typicalNote = null
-    if (isEstimated) {
-      const gpp = lookupTypicalWeight(ingName)
-      const mpp = lookupTypicalVolume(ingName)
-      if (gpp != null) typicalNote = `~${gpp}g per piece`
-      else if (mpp != null) typicalNote = `~${mpp}ml per unit`
-    }
 
     indexByFridgeId.set(fridgeItem.id, plan.length)
     plan.push({
@@ -436,4 +531,60 @@ export function formatQty(amount, unit) {
   if (amount == null) return ''
   const n = Number.isInteger(amount) ? amount : parseFloat(amount.toFixed(1))
   return unit ? `${n} ${unit}` : String(n)
+}
+
+/**
+ * Merge a duplicate shopping list ingredient entry into an existing entry
+ * without losing numeric amounts (e.g. "Carrot" + "12 oz Carrots" -> keeps 12 oz,
+ * "200 g" + "12 oz" -> sums to ~540 g, "2" + "12 oz" -> "2 + 12 oz").
+ */
+export function mergeShoppingEntry(existing, incoming, recipeLabel) {
+  if (recipeLabel && !existing.recipes.includes(recipeLabel)) {
+    existing.recipes.push(recipeLabel)
+  }
+
+  const inAmt = incoming.amount != null && Number.isFinite(Number(incoming.amount))
+    ? Number(incoming.amount)
+    : null
+  const inUnit = (incoming.unit || '').trim()
+  const isInNumeric = inAmt !== null && !NON_NUMERIC_UNITS.has(inUnit.toLowerCase())
+
+  if (!isInNumeric) return existing
+
+  const exAmt = existing.amount != null && Number.isFinite(Number(existing.amount))
+    ? Number(existing.amount)
+    : null
+  const exUnit = (existing.unit || '').trim()
+  const isExNumeric = exAmt !== null && !NON_NUMERIC_UNITS.has(exUnit.toLowerCase())
+
+  if (!isExNumeric) {
+    existing.amount = inAmt
+    existing.unit = inUnit
+    existing.original = incoming.original || `${formatQty(inAmt, inUnit)} ${existing.name}`.trim()
+    existing.quantities = [{ amount: inAmt, unit: inUnit, display: formatQty(inAmt, inUnit) }]
+    existing.display = formatQty(inAmt, inUnit)
+    return existing
+  }
+
+  // Prefer exact same-dimension conversions (do not invent density guesses on a shopping list)
+  const conv = convertUnits(inAmt, inUnit, exUnit, existing.name)
+  if (conv && !conv.isEstimated) {
+    const sum = parseFloat((exAmt + conv.value).toFixed(2))
+    existing.amount = sum
+    existing.unit = exUnit
+    existing.display = formatQty(sum, exUnit)
+    existing.quantities = [{ amount: sum, unit: exUnit, display: existing.display }]
+    existing.original = `${existing.display} ${existing.name}`.trim()
+    return existing
+  }
+
+  // Incompatible units (e.g. "2" carrots + "12 oz" carrots): keep every quantity explicitly
+  const list = Array.isArray(existing.quantities) && existing.quantities.length > 0
+    ? [...existing.quantities]
+    : [{ amount: exAmt, unit: exUnit, display: formatQty(exAmt, exUnit) }]
+  list.push({ amount: inAmt, unit: inUnit, display: formatQty(inAmt, inUnit) })
+  existing.quantities = list
+  existing.display = list.map((q) => q.display).filter(Boolean).join(' + ')
+  existing.original = `${existing.display} ${existing.name}`.trim()
+  return existing
 }

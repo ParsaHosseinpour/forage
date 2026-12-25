@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { planAdd } from '../../src/lib/fridgePlan.js'
 import { parseBulkIngredients, detectCategory } from '../../src/lib/ingredientParser.js'
-import { buildDeductionPlan } from '../../src/lib/cookUtils.js'
+import { buildDeductionPlan, formatQty, mergeShoppingEntry } from '../../src/lib/cookUtils.js'
 import { expiryInfo, getExpiringItems } from '../../src/lib/expiry.js'
 import { normalizeIngredient } from '../../src/lib/ingredientNormalize.js'
-import { ingredientMatches, canonicalIngredientKey } from '../../src/lib/ingredientMatch.js'
-import { cleanRecipeTitle, parseIngredientLine } from '../../src/lib/recipeParsing.js'
+import { ingredientMatches, canonicalIngredientKey, findBestFridgeMatch } from '../../src/lib/ingredientMatch.js'
+import { cleanRecipeTitle, parseIngredientLine, NON_NUMERIC_UNITS } from '../../src/lib/recipeParsing.js'
 import { weightedMatchPct } from '../../src/lib/recipeUtils.js'
 import {
   PUBLIC_RECIPE_BASE_URL,
@@ -334,20 +334,29 @@ export function createToolHandlers({ supabase, user }) {
         const plan = buildDeductionPlan(scaledIngredients, kitchen.fridgeItems, kitchen.pantryStaples)
         const deductions = []
         const skipped = []
+        const skippedKeys = new Set()
         const isStaple = (name) => kitchen.pantryStaples.some((s) => ingredientMatches(s, name))
 
         for (const ing of scaledIngredients) {
           if (!ing.name) continue
-          const matchedFridge = kitchen.fridgeItems.find((f) => ingredientMatches(f.name, ing.name))
-          if (isStaple(ing.name) || (matchedFridge && isStaple(matchedFridge.name))) {
+          const matchedFridge = findBestFridgeMatch(ing.name, kitchen.fridgeItems)
+          const key = canonicalIngredientKey(ing.name) || ing.name.toLowerCase()
+          if (!matchedFridge) {
+            if (skippedKeys.has(key)) continue
+            skippedKeys.add(key)
             skipped.push({
               ingredient: ing.name,
-              reason: 'pantry_staple',
+              reason: isStaple(ing.name) ? 'pantry_staple' : 'not_in_fridge',
             })
-          } else if (!matchedFridge) {
+          } else if (
+            matchedFridge.quantity == null &&
+            (isStaple(ing.name) || isStaple(matchedFridge.name))
+          ) {
+            if (skippedKeys.has(key)) continue
+            skippedKeys.add(key)
             skipped.push({
-              ingredient: ing.name,
-              reason: 'not_in_fridge',
+              ingredient: matchedFridge.name,
+              reason: 'pantry_staple',
             })
           }
         }
@@ -371,6 +380,7 @@ export function createToolHandlers({ supabase, user }) {
               remaining_quantity: 0,
               unit: item.fridgeItem.unit || '',
               estimated: item.isEstimated,
+              ...(item.typicalNote ? { note: item.typicalNote } : {}),
             })
           } else if (item.canCompute) {
             const nextQty = Math.round(item.remaining * 100) / 100
@@ -391,6 +401,7 @@ export function createToolHandlers({ supabase, user }) {
               remaining_quantity: nextQty,
               unit: item.fridgeItem.unit || '',
               estimated: item.isEstimated,
+              ...(item.typicalNote ? { note: item.typicalNote } : {}),
             })
           } else {
             skipped.push({
@@ -518,24 +529,26 @@ export function createToolHandlers({ supabase, user }) {
               const checked = checkedSet.has(key)
               if (!include_checked && checked) continue
 
-              missingForRecipe.push({
+              const amount = ing.amount ?? parsed.amount ?? null
+              const unit = ing.unit || parsed.unit || ''
+              const entry = {
                 name,
                 original: ing.original || name,
-                amount: ing.amount ?? parsed.amount ?? null,
-                unit: ing.unit || parsed.unit || '',
+                amount,
+                unit,
                 checked,
-              })
+              }
+              missingForRecipe.push(entry)
 
               if (needMap.has(key)) {
-                const existing = needMap.get(key)
-                if (!existing.recipes.includes(label)) existing.recipes.push(label)
+                mergeShoppingEntry(needMap.get(key), entry, label)
               } else {
+                const isNumeric = amount != null && !NON_NUMERIC_UNITS.has(unit.toLowerCase())
+                const display = isNumeric ? formatQty(Number(amount), unit) : ''
                 needMap.set(key, {
-                  name,
-                  original: ing.original || name,
-                  amount: ing.amount ?? parsed.amount ?? null,
-                  unit: ing.unit || parsed.unit || '',
-                  checked,
+                  ...entry,
+                  display,
+                  quantities: isNumeric ? [{ amount: Number(amount), unit, display }] : [],
                   recipes: [label],
                 })
               }
