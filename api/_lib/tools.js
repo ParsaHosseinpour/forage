@@ -294,6 +294,7 @@ export function createToolHandlers({ supabase, user }) {
           ready_in_minutes: recipe.readyInMinutes,
           servings: targetServings,
           base_servings: baseServings,
+          allergen_note: 'Diet tags are automatic. Check ingredient labels if you have an allergy.',
           match_pct: weightedMatchPct(recipe.usedIngredients, recipe.missedIngredients),
           have,
           short_ingredients: shortIngredients,

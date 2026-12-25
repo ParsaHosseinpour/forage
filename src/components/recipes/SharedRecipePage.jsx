@@ -15,6 +15,7 @@ import ServingsScaler from './ServingsScaler'
 import LoadingScreen from '../ui/LoadingScreen'
 import Button from '../ui/Button'
 import { IconTile } from '../ui/glyphs'
+import { AllergenNote, ReportProblemLink } from './RecipeDisclaimerAndReport'
 
 function SignedInSharedRecipe({ recipe, user }) {
   const navigate = useNavigate()
@@ -187,6 +188,18 @@ function PublicSharedRecipe({ recipe }) {
             defaultServings={defaultServings}
             onChange={setServings}
           />
+
+          {(recipe.diets ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-2 mt-4">
+              {recipe.diets.map(d => (
+                <span key={d} className="text-xs px-3 py-1 rounded-full font-bold capitalize"
+                      style={{ background: 'var(--saffron)', color: 'var(--ink)', border: '1.5px solid var(--ink)' }}>
+                  {d}
+                </span>
+              ))}
+            </div>
+          )}
+          <AllergenNote className="mt-3" />
         </div>
 
         {/* Fridge-match CTA */}
@@ -286,6 +299,13 @@ function PublicSharedRecipe({ recipe }) {
               </p>
             )}
           </section>
+        </div>
+
+        <div className="mt-10 pt-5 border-t flex items-center justify-between gap-3 flex-wrap" style={{ borderColor: 'var(--border)' }}>
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            Spot a wrong quantity, missing step, or incorrect tag?
+          </p>
+          <ReportProblemLink recipe={recipe} />
         </div>
       </main>
 

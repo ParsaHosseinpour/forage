@@ -47,6 +47,10 @@ describe('SharedRecipePage', () => {
     expect(screen.getByText('Saute herbs until dark green.')).toBeInTheDocument()
     expect(screen.getByText('See what you already have')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open in Forage' })).toBeInTheDocument()
+    expect(screen.getByText('Diet tags are automatic. Check ingredient labels if you have an allergy.')).toBeInTheDocument()
+    const reportLink = screen.getByRole('link', { name: /Report a problem/i })
+    expect(reportLink).toHaveAttribute('href', expect.stringContaining('github.com/ParsaHosseinpour/forage/issues/new'))
+    expect(reportLink).toHaveAttribute('href', expect.stringContaining('Ghormeh+Sabzi'))
   })
 
   it('shows a friendly not-found state for missing recipes', async () => {

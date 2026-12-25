@@ -12,6 +12,7 @@ import CookMode from './CookMode'
 import ServingsScaler from './ServingsScaler'
 import BuyIngredientsButton from '../ui/BuyIngredientsButton'
 import AddToScheduleModal from './AddToScheduleModal'
+import { AllergenNote, ReportProblemLink } from './RecipeDisclaimerAndReport'
 
 function NutrientPill({ label, value }) {
   return (
@@ -240,6 +241,7 @@ export default function RecipeDetail({
             ))}
           </div>
         )}
+        <AllergenNote className="mt-3" />
       </div>
 
       {/* Nutrition strip */}
@@ -397,6 +399,14 @@ export default function RecipeDetail({
           </section>
         </div>
       )}
+
+      {/* Report a problem */}
+      <div className="mt-10 pt-5 border-t flex items-center justify-between gap-3 flex-wrap" style={{ borderColor: 'var(--border)' }}>
+        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+          Spot a wrong quantity, missing step, or incorrect tag?
+        </p>
+        <ReportProblemLink recipe={detail ?? recipe} />
+      </div>
 
       {/* Add to Schedule modal */}
       {showScheduleModal && (

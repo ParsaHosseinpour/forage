@@ -1007,6 +1007,7 @@ describe('Dec 25 bug-report regressions', () => {
     const tools = createToolHandlers({ supabase, user: USER })
 
     const rec = JSON.parse((await tools.get_recipe({ recipe_id: 2001 })).content[0].text)
+    expect(rec.allergen_note).toBe('Diet tags are automatic. Check ingredient labels if you have an allergy.')
     expect(rec.missing.find((i) => i.name === 'parmesan cheese').display).toBe('¼ cup parmesan cheese')
     expect(rec.missing.find((i) => i.name === 'tarragon').display).toBe('¼ tsp tarragon')
     expect(rec.missing.find((i) => i.name === 'cayenne pepper').display).toBe('⅛ tsp cayenne pepper')
