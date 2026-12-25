@@ -4,7 +4,7 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 
 **Live:** https://forages.cv
 
-![Forage launch preview — smart paste your fridge, match recipes, manage your shopping list, and deduct what you cooked](docs/forage-launch.gif)
+![Forage launch preview — smart paste with expiry dates, global recipe search, hands-free Cook mode, shopping to fridge, and meal planning](docs/forage-launch.gif)
 
 ---
 
