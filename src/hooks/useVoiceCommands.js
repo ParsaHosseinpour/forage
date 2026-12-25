@@ -312,7 +312,11 @@ export function useVoiceCommands({
     enabledRef.current = true
     setError(null)
     setEnabled(true)
-  }, [isSupported])
+    // Start inside the tap gesture so Safari/mobile browsers allow mic activation.
+    if (!isSpeakingRef.current) {
+      startRecognition()
+    }
+  }, [isSupported, startRecognition])
 
   const disable = useCallback(() => {
     enabledRef.current = false
