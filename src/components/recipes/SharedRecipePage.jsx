@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { Clock, ExternalLink, Share2, Check, ChevronLeft, ChefHat } from 'lucide-react'
+import { Clock, ExternalLink, Share2, Check, ChevronLeft, ChefHat, Play } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { copyToClipboard } from '../../lib/shoppingLinks'
 import { useFridge } from '../../hooks/useFridge'
@@ -10,6 +10,7 @@ import { useCookHistory } from '../../hooks/useCookHistory'
 import { useMealPlan, weekPhrase } from '../../hooks/useMealPlan'
 import { useToast } from '../ui/toastContext'
 import RecipeDetail from './RecipeDetail'
+import CookMode from './CookMode'
 import ServingsScaler from './ServingsScaler'
 import LoadingScreen from '../ui/LoadingScreen'
 import Button from '../ui/Button'
@@ -83,6 +84,7 @@ function SignedInSharedRecipe({ recipe, user }) {
 function PublicSharedRecipe({ recipe }) {
   const [servings, setServings] = useState(recipe.servings || 4)
   const [copied, setCopied] = useState(false)
+  const [showCookMode, setShowCookMode] = useState(false)
 
   const steps = recipe.analyzedInstructions?.[0]?.steps ?? []
   const ingredients = recipe.extendedIngredients ?? []
@@ -249,7 +251,14 @@ function PublicSharedRecipe({ recipe }) {
           </aside>
 
           <section className="lg:col-span-3">
-            <h2 className="text-xl mb-4" style={{ fontFamily: 'var(--font-display)' }}>Instructions</h2>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="text-xl" style={{ fontFamily: 'var(--font-display)' }}>Instructions</h2>
+              {steps.length > 0 && (
+                <Button variant="secondary" size="sm" onClick={() => setShowCookMode(true)}>
+                  <Play size={14} fill="currentColor" /> Cook mode
+                </Button>
+              )}
+            </div>
             {steps.length > 0 ? (
               <ol className="space-y-5">
                 {steps.map(step => (
@@ -279,6 +288,15 @@ function PublicSharedRecipe({ recipe }) {
           </section>
         </div>
       </main>
+
+      {showCookMode && steps.length > 0 && (
+        <CookMode
+          title={recipe.title}
+          steps={steps}
+          ingredients={ingredients}
+          onClose={() => setShowCookMode(false)}
+        />
+      )}
     </div>
   )
 }

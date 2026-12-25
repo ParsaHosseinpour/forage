@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, UtensilsCrossed, CalendarPlus, ChefHat, Share2, Check } from 'lucide-react'
+import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, UtensilsCrossed, CalendarPlus, ChefHat, Share2, Check, Play } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { ingredientMatches } from '../../lib/recipeDb'
 import { getMissingTier } from '../../lib/recipeUtils'
@@ -8,6 +8,7 @@ import { copyToClipboard } from '../../lib/shoppingLinks'
 import Button from '../ui/Button'
 import SaveButton from './SaveButton'
 import CookItModal from './CookItModal'
+import CookMode from './CookMode'
 import ServingsScaler from './ServingsScaler'
 import BuyIngredientsButton from '../ui/BuyIngredientsButton'
 import AddToScheduleModal from './AddToScheduleModal'
@@ -71,6 +72,7 @@ export default function RecipeDetail({
 }) {
   const [result, setResult]                 = useState({ id: null, detail: null, error: '', servings: null })
   const [showCookModal, setShowCookModal]   = useState(false)
+  const [showCookMode, setShowCookMode]     = useState(false)
   const [showScheduleModal, setShowScheduleModal] = useState(false)
   const [servingsOverride, setServingsOverride]   = useState({ id: null, value: null })
   const [shareCopied, setShareCopied]       = useState(false)
@@ -350,9 +352,16 @@ export default function RecipeDetail({
 
           {/* Instructions */}
           <section className="lg:col-span-3">
-            <h2 className="text-xl mb-4" style={{ fontFamily: 'var(--font-display)' }}>
-              Instructions
-            </h2>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="text-xl" style={{ fontFamily: 'var(--font-display)' }}>
+                Instructions
+              </h2>
+              {steps.length > 0 && (
+                <Button variant="secondary" size="sm" onClick={() => setShowCookMode(true)}>
+                  <Play size={14} fill="currentColor" /> Cook mode
+                </Button>
+              )}
+            </div>
             {steps.length > 0 ? (
               <ol className="space-y-5">
                 {steps.map(step => (
@@ -413,6 +422,23 @@ export default function RecipeDetail({
             await onCook?.(plan)
             setShowCookModal(false)
           }}
+        />
+      )}
+
+      {/* Hands-free Cook Mode */}
+      {showCookMode && detail && steps.length > 0 && (
+        <CookMode
+          title={recipe.title}
+          steps={steps}
+          ingredients={(detail.extendedIngredients ?? []).map(ing => {
+            const qty = scaledQty(ing, multiplier)
+            return { ...ing, display: qty ? `${qty} ${ing.name}` : ing.name }
+          })}
+          onClose={() => setShowCookMode(false)}
+          onFinishCook={onCook ? () => {
+            setShowCookMode(false)
+            setShowCookModal(true)
+          } : undefined}
         />
       )}
     </div>
