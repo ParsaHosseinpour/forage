@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, ImagePlus, Keyboard, Plus, RotateCcw, ScanBarcode, X } from 'lucide-react'
+import { ArrowRight, Camera, Keyboard, Plus, RotateCcw, ScanBarcode, X } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label, Select } from '../ui/Input'
 import { useDialog } from '../../hooks/useDialog'
 import { CATEGORIES, UNITS } from '../../lib/fridgeConstants'
 import { BARCODE_FORMATS, lookupBarcode, validateBarcode } from '../../lib/barcodeLookup'
 
-const SCAN_INTERVAL_MS = 220
-const DUPLICATE_COOLDOWN_MS = 3_000
-const LIVE_CAPTURE_DIM = 1280
-const THOROUGH_CAPTURE_DIM = 1920
-const MAX_CONSECUTIVE_ERRORS = 3
+const MAX_PHOTO_DIM = 1920
+const MIN_SCAN_MS = 1_150
+const MIN_LOOKUP_MS = 650
+const VERIFY_HOLD_MS = 950
 
 let detectorPromise = null
 
@@ -34,77 +33,8 @@ async function defaultLoadDetector() {
   return detectorPromise
 }
 
-/**
- * Draw the current video frame onto a reusable 2D canvas and return ImageData.
- * Passing ImageData directly avoids iOS Safari / mobile Chrome OffscreenCanvas
- * and createImageBitmap quirks with zxing-wasm.
- */
-function captureFrame(video, canvas, { cropCenter = false, maxDim = LIVE_CAPTURE_DIM } = {}) {
-  const vw = video?.videoWidth || 0
-  const vh = video?.videoHeight || 0
-  if (vw === 0 || vh === 0) return null
-
-  let sx = 0
-  let sy = 0
-  let sw = vw
-  let sh = vh
-  if (cropCenter) {
-    sw = Math.round(vw * 0.78)
-    sh = Math.round(vh * 0.48)
-    sx = Math.round((vw - sw) / 2)
-    sy = Math.round((vh - sh) / 2)
-  }
-
-  const scale = Math.min(1, maxDim / Math.max(sw, sh))
-  const tw = Math.max(1, Math.round(sw * scale))
-  const th = Math.max(1, Math.round(sh * scale))
-
-  if (canvas.width !== tw) canvas.width = tw
-  if (canvas.height !== th) canvas.height = th
-
-  const ctx = canvas.getContext?.('2d', { willReadFrequently: true })
-  if (!ctx) return null
-
-  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, tw, th)
-  return ctx.getImageData(0, 0, tw, th)
-}
-
-/**
- * Request the rear camera, falling back gracefully if HD constraints trigger
- * OverconstrainedError on older devices or laptop webcams.
- */
-async function openCameraStream() {
-  try {
-    return await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
-      audio: false,
-    })
-  } catch (err) {
-    if (err?.name === 'OverconstrainedError' || err?.name === 'ConstraintNotSatisfiedError') {
-      return navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      })
-    }
-    throw err
-  }
-}
-
-/** Try enabling continuous autofocus when the hardware/browser supports it. */
-function tryEnableContinuousFocus(stream) {
-  try {
-    const track = stream?.getVideoTracks?.()[0]
-    const caps = track?.getCapabilities?.()
-    if (track?.applyConstraints && caps?.focusMode?.includes?.('continuous')) {
-      track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {})
-    }
-  } catch {
-    // Ignore unsupported constraint probes (e.g. Safari).
-  }
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function formatErrorDetail(err) {
@@ -116,10 +46,10 @@ function formatErrorDetail(err) {
 }
 
 /**
- * Decode a user-captured still photo using the same self-hosted zxing-wasm
- * engine (great fallback for iOS Safari PWAs, fixed-focus webcams, or glare).
+ * Decode a selected/captured photo using full resolution plus a zoomed center
+ * crop pass so small or curved bottle/carton barcodes read reliably.
  */
-async function imageFileToImageData(file) {
+async function defaultDecodeImageFile(file, detector) {
   const objectUrl = URL.createObjectURL(file)
   try {
     const img = new Image()
@@ -132,23 +62,38 @@ async function imageFileToImageData(file) {
     const nw = img.naturalWidth || img.width
     const nh = img.naturalHeight || img.height
     if (!nw || !nh) throw new Error('The selected image has no dimensions.')
-    const scale = Math.min(1, THOROUGH_CAPTURE_DIM / Math.max(nw, nh))
-    const tw = Math.max(1, Math.round(nw * scale))
-    const th = Math.max(1, Math.round(nh * scale))
+
     const canvas = document.createElement('canvas')
-    canvas.width = tw
-    canvas.height = th
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) throw new Error('Canvas 2D is unavailable.')
-    ctx.drawImage(img, 0, 0, tw, th)
-    return ctx.getImageData(0, 0, tw, th)
+
+    for (const cropCenter of [false, true]) {
+      const sw = cropCenter ? Math.round(nw * 0.78) : nw
+      const sh = cropCenter ? Math.round(nh * 0.48) : nh
+      const sx = cropCenter ? Math.round((nw - sw) / 2) : 0
+      const sy = cropCenter ? Math.round((nh - sh) / 2) : 0
+
+      const scale = Math.min(1, MAX_PHOTO_DIM / Math.max(sw, sh))
+      const tw = Math.max(1, Math.round(sw * scale))
+      const th = Math.max(1, Math.round(sh * scale))
+
+      canvas.width = tw
+      canvas.height = th
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, tw, th)
+      const imageData = ctx.getImageData(0, 0, tw, th)
+      const hits = await detector.detect(imageData)
+      if (Array.isArray(hits) && hits.length > 0 && hits[0]?.rawValue) {
+        return hits[0].rawValue
+      }
+    }
+    return null
   } finally {
     URL.revokeObjectURL(objectUrl)
   }
 }
 
 /**
- * Mobile-first Barcode Scanner dialog for Forage's Fridge page.
+ * Photo-first Barcode Scanner dialog for Forage's Fridge page.
  * Lazy-loaded from FridgePage so zero scanner/WASM bytes affect initial loads.
  */
 export default function BarcodeScannerModal({
@@ -156,16 +101,18 @@ export default function BarcodeScannerModal({
   onAdd,
   onManualAdd,
   loadDetector = defaultLoadDetector,
+  decodeImageFile = defaultDecodeImageFile,
   lookup = lookupBarcode,
+  minScanMs = MIN_SCAN_MS,
+  minLookupMs = MIN_LOOKUP_MS,
+  verifyHoldMs = VERIFY_HOLD_MS,
 }) {
-  const [view, setView] = useState('scanning') // scanning | manual | looking_up | preview | not_found | error
-  const [cameraError, setCameraError] = useState('')
-  const [cameraErrorDetail, setCameraErrorDetail] = useState('')
-  const [cameraReady, setCameraReady] = useState(false)
-  const [framesChecked, setFramesChecked] = useState(0)
-  const [manualScanning, setManualScanning] = useState(false)
-  const [photoScanning, setPhotoScanning] = useState(false)
-  const [statusMessage, setStatusMessage] = useState('Starting camera…')
+  // ready | scanning | verified | preview | manual | not_found | error
+  const [view, setView] = useState('ready')
+  const [scanPhase, setScanPhase] = useState('reading') // reading | lookup
+  const [photoUrl, setPhotoUrl] = useState('')
+  const [scanError, setScanError] = useState('')
+  const [scanErrorDetail, setScanErrorDetail] = useState('')
   const [manualCode, setManualCode] = useState('')
   const [manualError, setManualError] = useState('')
   const [activeCode, setActiveCode] = useState('')
@@ -174,53 +121,35 @@ export default function BarcodeScannerModal({
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
 
-  const videoRef = useRef(null)
-  const canvasRef = useRef(null)
   const fileInputRef = useRef(null)
-  const streamRef = useRef(null)
-  const rafRef = useRef(null)
-  const activeRef = useRef(true)
-  const busyRef = useRef(false)
-  const decodingRef = useRef(false)
-  const manualRequestedRef = useRef(false)
-  const frameCountRef = useRef(0)
-  const lastUiCountUpdateRef = useRef(0)
-  const decodeErrorsRef = useRef(0)
-  const lastScanRef = useRef({ code: '', at: 0 })
   const detectorRef = useRef(null)
-  const lastFrameScanAtRef = useRef(0)
+  const photoUrlRef = useRef('')
+  const activeRef = useRef(true)
+  const verifyTimerRef = useRef(null)
+  const runIdRef = useRef(0)
 
-  const stopCamera = useCallback(() => {
-    if (rafRef.current != null) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = null
+  const clearVerifyTimer = useCallback(() => {
+    if (verifyTimerRef.current != null) {
+      clearTimeout(verifyTimerRef.current)
+      verifyTimerRef.current = null
     }
-    const stream = streamRef.current
-    streamRef.current = null
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        try {
-          track.stop()
-        } catch {
-          // Ignore track stop errors during teardown.
-        }
-      }
+  }, [])
+
+  const revokePhotoUrl = useCallback(() => {
+    if (photoUrlRef.current) {
+      URL.revokeObjectURL(photoUrlRef.current)
+      photoUrlRef.current = ''
     }
-    const video = videoRef.current
-    if (video && video.srcObject) {
-      try {
-        video.srcObject = null
-      } catch {
-        // Ignore cleanup errors in non-browser test environments.
-      }
-    }
+    setPhotoUrl('')
   }, [])
 
   const handleClose = useCallback(() => {
     activeRef.current = false
-    stopCamera()
+    runIdRef.current += 1
+    clearVerifyTimer()
+    revokePhotoUrl()
     onClose()
-  }, [onClose, stopCamera])
+  }, [clearVerifyTimer, onClose, revokePhotoUrl])
 
   const dialogRef = useDialog(handleClose)
 
@@ -228,31 +157,49 @@ export default function BarcodeScannerModal({
     activeRef.current = true
     return () => {
       activeRef.current = false
-      stopCamera()
+      runIdRef.current += 1
+      clearVerifyTimer()
+      if (photoUrlRef.current) {
+        URL.revokeObjectURL(photoUrlRef.current)
+        photoUrlRef.current = ''
+      }
     }
-  }, [stopCamera])
+  }, [clearVerifyTimer])
 
-  const runLookup = useCallback(async (rawCode) => {
+  const showVerifiedThenPreview = useCallback((nextDraft, runId) => {
+    if (!activeRef.current || runId !== runIdRef.current) return
+    setDraft(nextDraft)
+    setView('verified')
+    clearVerifyTimer()
+    verifyTimerRef.current = setTimeout(() => {
+      verifyTimerRef.current = null
+      if (!activeRef.current || runId !== runIdRef.current) return
+      setView('preview')
+    }, verifyHoldMs)
+  }, [clearVerifyTimer, verifyHoldMs])
+
+  const runLookup = useCallback(async (rawCode, { keepPhoto = false, runId = runIdRef.current, elapsedFromStart = 0 } = {}) => {
     const code = validateBarcode(rawCode)
     if (!code) {
       setManualError('Enter an 8 to 14 digit barcode.')
       setView('manual')
       return
     }
-    stopCamera()
-    setCameraReady(false)
-    busyRef.current = true
+    if (!keepPhoto) revokePhotoUrl()
     setActiveCode(code)
     setLookupMessage('')
     setSaveError('')
-    setView('looking_up')
+    setScanPhase('lookup')
+    setView('scanning')
 
-    const result = await lookup(code)
-    busyRef.current = false
-    if (!activeRef.current) return
+    const [result] = await Promise.all([
+      lookup(code),
+      wait(Math.max(0, keepPhoto ? Math.max(0, minScanMs - elapsedFromStart) : minLookupMs)),
+    ])
+    if (!activeRef.current || runId !== runIdRef.current) return
 
     if (result.status === 'found' && result.draft) {
-      setDraft({
+      showVerifiedThenPreview({
         name: result.draft.name,
         quantity: result.draft.quantity,
         unit: result.draft.unit,
@@ -261,8 +208,7 @@ export default function BarcodeScannerModal({
         brand: result.draft.brand || '',
         rawName: result.draft.rawName || '',
         code: result.draft.code || code,
-      })
-      setView('preview')
+      }, runId)
       return
     }
 
@@ -280,260 +226,58 @@ export default function BarcodeScannerModal({
 
     setLookupMessage(result.message || 'Barcode lookup is temporarily unavailable.')
     setView('error')
-  }, [lookup, stopCamera])
-
-  const handleDetected = useCallback((rawValue) => {
-    if (busyRef.current || !activeRef.current) return
-    const code = validateBarcode(rawValue)
-    if (!code) return
-
-    const now = Date.now()
-    if (lastScanRef.current.code === code && now - lastScanRef.current.at < DUPLICATE_COOLDOWN_MS) {
-      return
-    }
-    lastScanRef.current = { code, at: now }
-    runLookup(code)
-  }, [runLookup])
-
-  const bumpFrameCounter = useCallback(() => {
-    frameCountRef.current += 1
-    const now = Date.now()
-    if (frameCountRef.current === 1 || now - lastUiCountUpdateRef.current >= 450) {
-      lastUiCountUpdateRef.current = now
-      setFramesChecked(frameCountRef.current)
-    }
-  }, [])
-
-  const decodeCurrentFrame = useCallback(async ({ thorough = false } = {}) => {
-    const el = videoRef.current
-    const detector = detectorRef.current
-    if (!el || !detector || el.readyState < 2) return { ok: false, reason: 'not_ready' }
-
-    if (!canvasRef.current && typeof document !== 'undefined') {
-      canvasRef.current = document.createElement('canvas')
-    }
-    const canvas = canvasRef.current
-    const maxDim = thorough ? THOROUGH_CAPTURE_DIM : LIVE_CAPTURE_DIM
-
-    const passes = thorough ? [false, true] : [false]
-    for (const cropCenter of passes) {
-      const imageData = canvas ? captureFrame(el, canvas, { cropCenter, maxDim }) : null
-      const target = imageData || el
-      const hits = await detector.detect(target)
-      if (Array.isArray(hits) && hits.length > 0 && hits[0]?.rawValue) {
-        return { ok: true, rawValue: hits[0].rawValue }
-      }
-    }
-    return { ok: true, rawValue: null }
-  }, [])
-
-  const executeManualScan = useCallback(async () => {
-    if (busyRef.current || !activeRef.current) return
-    setManualScanning(true)
-    setStatusMessage('Checking frame…')
-    decodingRef.current = true
-    try {
-      const res = await decodeCurrentFrame({ thorough: true })
-      decodeErrorsRef.current = 0
-      if (!activeRef.current) return
-      bumpFrameCounter()
-      if (res.rawValue) {
-        handleDetected(res.rawValue)
-        return
-      }
-      setStatusMessage(
-        res.reason === 'not_ready'
-          ? 'Camera is still warming up — try again in a second.'
-          : 'No barcode spotted yet. Move closer, fill the box, and tap Scan now.',
-      )
-    } catch (err) {
-      if (!activeRef.current) return
-      setCameraError('The scanner engine could not decode this camera frame. Try Take photo or type the barcode.')
-      setCameraErrorDetail(formatErrorDetail(err))
-      setCameraReady(false)
-      setStatusMessage('')
-      stopCamera()
-    } finally {
-      decodingRef.current = false
-      if (activeRef.current) setManualScanning(false)
-    }
-  }, [bumpFrameCounter, decodeCurrentFrame, handleDetected, stopCamera])
-
-  const handleScanNow = useCallback(() => {
-    if (busyRef.current || !cameraReady) return
-    // Never silently drop a click if the live rAF decode happens to be in flight.
-    if (decodingRef.current) {
-      manualRequestedRef.current = true
-      setManualScanning(true)
-      setStatusMessage('Checking frame…')
-      return
-    }
-    executeManualScan()
-  }, [cameraReady, executeManualScan])
+  }, [lookup, minLookupMs, minScanMs, revokePhotoUrl, showVerifiedThenPreview])
 
   const handlePhotoSelected = useCallback(async (e) => {
     const file = e.target.files?.[0]
-    // Reset so selecting the same photo again triggers onChange.
     e.target.value = ''
-    if (!file || busyRef.current || !activeRef.current) return
+    if (!file) return
 
-    setPhotoScanning(true)
-    setCameraError('')
-    setCameraErrorDetail('')
-    setStatusMessage('Reading barcode from photo…')
+    const runId = (runIdRef.current += 1)
+    clearVerifyTimer()
+    revokePhotoUrl()
 
+    const nextUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : ''
+    photoUrlRef.current = nextUrl
+    setPhotoUrl(nextUrl)
+    setScanError('')
+    setScanErrorDetail('')
+    setLookupMessage('')
+    setActiveCode('')
+    setScanPhase('reading')
+    setView('scanning')
+
+    const startedAt = Date.now()
     try {
       const detector = detectorRef.current || (await loadDetector())
       detectorRef.current = detector
-      const imageData = await imageFileToImageData(file)
-      if (!activeRef.current) return
-      const hits = await detector.detect(imageData)
-      if (!activeRef.current) return
-      if (Array.isArray(hits) && hits.length > 0 && hits[0]?.rawValue) {
-        handleDetected(hits[0].rawValue)
+      if (!activeRef.current || runId !== runIdRef.current) return
+
+      const rawValue = await decodeImageFile(file, detector)
+      if (!activeRef.current || runId !== runIdRef.current) return
+
+      const code = validateBarcode(rawValue)
+      if (!code) {
+        const elapsed = Date.now() - startedAt
+        if (elapsed < minScanMs) await wait(minScanMs - elapsed)
+        if (!activeRef.current || runId !== runIdRef.current) return
+        setScanError('No barcode found in that photo. Try a sharper close-up or type the digits.')
+        setView('ready')
         return
       }
-      setStatusMessage('No barcode found in that photo. Try a sharper close-up or type the digits.')
+
+      await runLookup(code, {
+        keepPhoto: true,
+        runId,
+        elapsedFromStart: Date.now() - startedAt,
+      })
     } catch (err) {
-      if (!activeRef.current) return
-      setStatusMessage('')
-      setCameraError('Could not read that photo. Try taking a clearer picture or typing the barcode.')
-      setCameraErrorDetail(formatErrorDetail(err))
-    } finally {
-      if (activeRef.current) setPhotoScanning(false)
+      if (!activeRef.current || runId !== runIdRef.current) return
+      setScanError('Could not read that photo. Try taking a clearer picture or typing the barcode.')
+      setScanErrorDetail(formatErrorDetail(err))
+      setView('ready')
     }
-  }, [handleDetected, loadDetector])
-
-  // Start/stop camera exclusively while view === 'scanning'.
-  useEffect(() => {
-    if (view !== 'scanning') {
-      stopCamera()
-      return undefined
-    }
-
-    let cancelled = false
-
-    async function start() {
-      setCameraError('')
-      setCameraErrorDetail('')
-      setCameraReady(false)
-      setManualScanning(false)
-      setFramesChecked(0)
-      frameCountRef.current = 0
-      lastUiCountUpdateRef.current = 0
-      manualRequestedRef.current = false
-      decodeErrorsRef.current = 0
-      setStatusMessage('Starting camera & scanner…')
-
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Camera access isn’t available in this browser. Use Take photo or type the barcode.')
-        setStatusMessage('')
-        return
-      }
-
-      try {
-        const [detector, stream] = await Promise.all([
-          detectorRef.current ? Promise.resolve(detectorRef.current) : loadDetector(),
-          openCameraStream(),
-        ])
-
-        if (cancelled || !activeRef.current) {
-          for (const track of stream.getTracks()) track.stop()
-          return
-        }
-
-        detectorRef.current = detector
-        streamRef.current = stream
-        tryEnableContinuousFocus(stream)
-
-        const video = videoRef.current
-        if (video) {
-          video.setAttribute('webkit-playsinline', 'true')
-          video.srcObject = stream
-          await video.play?.().catch(() => {})
-        }
-
-        if (cancelled || !activeRef.current) {
-          stopCamera()
-          return
-        }
-
-        setCameraReady(true)
-        setStatusMessage('Scanning live — or tap Scan now once the barcode is centered.')
-
-        const tick = async (ts) => {
-          if (cancelled || !activeRef.current || busyRef.current) return
-
-          if (manualRequestedRef.current && !decodingRef.current) {
-            manualRequestedRef.current = false
-            await executeManualScan()
-            if (!cancelled && activeRef.current && !busyRef.current) {
-              rafRef.current = requestAnimationFrame(tick)
-            }
-            return
-          }
-
-          if (!decodingRef.current && ts - lastFrameScanAtRef.current >= SCAN_INTERVAL_MS) {
-            lastFrameScanAtRef.current = ts
-            decodingRef.current = true
-            try {
-              const res = await decodeCurrentFrame({ thorough: false })
-              decodeErrorsRef.current = 0
-              if (!cancelled && activeRef.current && res.ok) {
-                bumpFrameCounter()
-              }
-              if (!cancelled && activeRef.current && res.rawValue) {
-                decodingRef.current = false
-                handleDetected(res.rawValue)
-                return
-              }
-            } catch (err) {
-              decodeErrorsRef.current += 1
-              if (!cancelled && activeRef.current && decodeErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
-                decodingRef.current = false
-                setCameraError('Live scanning hit an error on this device. Use Take photo or type the barcode.')
-                setCameraErrorDetail(formatErrorDetail(err))
-                setCameraReady(false)
-                setStatusMessage('')
-                stopCamera()
-                return
-              }
-            } finally {
-              decodingRef.current = false
-            }
-          }
-          if (!cancelled && activeRef.current && !busyRef.current) {
-            rafRef.current = requestAnimationFrame(tick)
-          }
-        }
-
-        rafRef.current = requestAnimationFrame(tick)
-      } catch (err) {
-        if (cancelled || !activeRef.current) return
-        stopCamera()
-        setCameraReady(false)
-        const name = err?.name || ''
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setCameraError('Camera access was blocked. Allow camera access, use Take photo, or type the barcode.')
-        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setCameraError('No camera was found on this device. Use Take photo or type the barcode.')
-        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setCameraError('Camera is busy in another app or tab. Close it and retry, or type the barcode.')
-        } else {
-          setCameraError('Could not start the camera scanner. Use Take photo or type the barcode manually.')
-        }
-        setCameraErrorDetail(formatErrorDetail(err))
-        setStatusMessage('')
-      }
-    }
-
-    start()
-
-    return () => {
-      cancelled = true
-      stopCamera()
-    }
-  }, [bumpFrameCounter, decodeCurrentFrame, executeManualScan, handleDetected, loadDetector, stopCamera, view])
+  }, [clearVerifyTimer, decodeImageFile, loadDetector, minScanMs, revokePhotoUrl, runLookup])
 
   const handleManualSubmit = (e) => {
     e.preventDefault()
@@ -543,7 +287,9 @@ export default function BarcodeScannerModal({
       return
     }
     setManualError('')
-    runLookup(code)
+    const runId = (runIdRef.current += 1)
+    clearVerifyTimer()
+    runLookup(code, { keepPhoto: false, runId })
   }
 
   const handleSaveDraft = async (e) => {
@@ -569,25 +315,44 @@ export default function BarcodeScannerModal({
     }
   }
 
-  const handleRetryScan = () => {
-    setCameraError('')
-    setCameraErrorDetail('')
+  const handleResetToReady = () => {
+    runIdRef.current += 1
+    clearVerifyTimer()
+    revokePhotoUrl()
+    setScanError('')
+    setScanErrorDetail('')
     setLookupMessage('')
     setManualError('')
+    setActiveCode('')
     setDraft(null)
     setSaveError('')
-    lastScanRef.current = { code: '', at: 0 }
-    setView('scanning')
+    setView('ready')
+  }
+
+  const handleSkipVerify = () => {
+    clearVerifyTimer()
+    if (draft) setView('preview')
   }
 
   const handleSwitchToManualAdd = () => {
     activeRef.current = false
-    stopCamera()
+    runIdRef.current += 1
+    clearVerifyTimer()
+    revokePhotoUrl()
     onClose()
     onManualAdd?.()
   }
 
   const setDraftField = (key) => (e) => setDraft((prev) => (prev ? { ...prev, [key]: e.target.value } : prev))
+
+  const title =
+    view === 'preview'
+      ? 'Review item'
+      : view === 'verified'
+        ? 'Barcode found'
+        : view === 'manual'
+          ? 'Type barcode'
+          : 'Scan barcode'
 
   return (
     <div
@@ -623,14 +388,20 @@ export default function BarcodeScannerModal({
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className="w-8 h-8 rounded-[8px] grid place-items-center shrink-0"
-              style={{ background: 'var(--saffron)', border: '2px solid var(--ink)' }}
+              style={{
+                background: view === 'verified' ? 'var(--fresh)' : 'var(--saffron)',
+                border: '2px solid var(--ink)',
+                transition: 'background-color 0.25s cubic-bezier(0.34, 0.80, 0.34, 1)',
+              }}
               aria-hidden="true"
             >
-              <ScanBarcode size={17} strokeWidth={2.2} style={{ color: 'var(--ink)' }} />
+              <ScanBarcode
+                size={17}
+                strokeWidth={2.2}
+                style={{ color: view === 'verified' ? 'white' : 'var(--ink)' }}
+              />
             </span>
-            <h2 className="text-[24px] leading-tight truncate">
-              {view === 'preview' ? 'Review item' : view === 'manual' ? 'Type barcode' : 'Scan barcode'}
-            </h2>
+            <h2 className="text-[24px] leading-tight truncate">{title}</h2>
           </div>
           <button
             type="button"
@@ -642,93 +413,68 @@ export default function BarcodeScannerModal({
           </button>
         </div>
 
-        {/* ── Viewfinder ─────────────────────────────────────────────────── */}
-        {view === 'scanning' && (
+        {/* ── Ready: calm photo-first entry ──────────────────────────────── */}
+        {view === 'ready' && (
           <div className="space-y-4">
-            <div
-              className="relative w-full aspect-[4/3] rounded-[12px] overflow-hidden"
-              style={{ background: '#1B1612', border: '2px solid var(--ink)' }}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full aspect-[4/3] rounded-[12px] flex flex-col items-center justify-center text-center gap-3 px-6 cursor-pointer transition-colors hover:bg-[var(--bg-sunk)]"
+              style={{
+                background: 'var(--surface)',
+                border: '2px dashed var(--border)',
+              }}
             >
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                autoPlay
-                className="w-full h-full object-cover"
-                aria-label="Camera viewfinder"
-              />
-              {!cameraError && (
-                <>
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8" aria-hidden="true">
-                    <div className="relative w-full max-w-[260px] aspect-[16/9]">
-                      <span className="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] rounded-tl-[6px]" style={{ borderColor: 'var(--saffron)' }} />
-                      <span className="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] rounded-tr-[6px]" style={{ borderColor: 'var(--saffron)' }} />
-                      <span className="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] rounded-bl-[6px]" style={{ borderColor: 'var(--saffron)' }} />
-                      <span className="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] rounded-br-[6px]" style={{ borderColor: 'var(--saffron)' }} />
-                    </div>
-                  </div>
-                  {cameraReady && (
-                    <div
-                      className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums"
-                      style={{ background: 'rgba(43,33,24,0.8)', color: '#FAFAF7' }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full animate-pulse"
-                        style={{ background: '#4ADE80' }}
-                        aria-hidden="true"
-                      />
-                      <span>Scanning live</span>
-                      {framesChecked > 0 && <span className="opacity-80">· {framesChecked}</span>}
-                    </div>
-                  )}
-                </>
-              )}
-              {cameraError && (
-                <div
-                  className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 gap-2"
-                  style={{ background: 'var(--bg-sunk)', color: 'var(--ink)' }}
-                >
-                  <Camera size={24} style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
-                  <p role="alert" className="text-sm leading-relaxed">{cameraError}</p>
-                  {cameraErrorDetail && (
-                    <p className="text-[11px] font-mono break-all" style={{ color: 'var(--ink-muted)' }}>
-                      {cameraErrorDetail}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
+              <span
+                className="w-14 h-14 rounded-full grid place-items-center"
+                style={{
+                  background: 'var(--saffron-tint)',
+                  border: '2px solid var(--ink)',
+                  boxShadow: '0 3px 0 var(--ink)',
+                }}
+                aria-hidden="true"
+              >
+                <Camera size={24} strokeWidth={2} style={{ color: 'var(--ink)' }} />
+              </span>
+              <div className="space-y-1">
+                <p className="text-[16px] font-bold" style={{ color: 'var(--ink)' }}>
+                  Snap the barcode
+                </p>
+                <p className="text-sm leading-snug max-w-[260px]" style={{ color: 'var(--ink-muted)' }}>
+                  Uses your camera app for sharp focus on cartons, cans, and jars.
+                </p>
+              </div>
+            </button>
 
-            {statusMessage && !cameraError && (
-              <p role="status" className="text-sm text-center leading-snug" style={{ color: 'var(--ink-muted)' }}>
-                {statusMessage}
-              </p>
+            {scanError && (
+              <div
+                role="alert"
+                className="rounded-[10px] border px-3.5 py-2.5 text-sm space-y-1"
+                style={{
+                  background: 'var(--carrot-tint)',
+                  borderColor: 'var(--carrot-soft)',
+                  color: 'var(--ink)',
+                }}
+              >
+                <p>{scanError}</p>
+                {scanErrorDetail && (
+                  <p className="text-[11px] font-mono break-all" style={{ color: 'var(--ink-muted)' }}>
+                    {scanErrorDetail}
+                  </p>
+                )}
+              </div>
             )}
 
             <div className="space-y-2.5">
-              {!cameraError && (
-                <Button
-                  type="button"
-                  className="w-full"
-                  loading={manualScanning}
-                  disabled={!cameraReady || photoScanning}
-                  onClick={handleScanNow}
-                >
-                  <ScanBarcode size={16} strokeWidth={2.25} />
-                  {cameraReady ? 'Scan now' : 'Loading scanner…'}
-                </Button>
-              )}
+              <Button
+                type="button"
+                className="w-full"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Camera size={16} strokeWidth={2.25} />
+                {scanError ? 'Try another photo' : 'Take photo'}
+              </Button>
               <div className="flex flex-col sm:flex-row gap-2.5">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="flex-1"
-                  loading={photoScanning}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <ImagePlus size={16} strokeWidth={2} />
-                  Take photo
-                </Button>
                 <Button
                   type="button"
                   variant="secondary"
@@ -738,13 +484,159 @@ export default function BarcodeScannerModal({
                   <Keyboard size={16} strokeWidth={2} />
                   Type barcode manually
                 </Button>
-              </div>
-              <div className="flex justify-center">
-                <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
+                <Button type="button" variant="ghost" onClick={handleClose}>
                   Cancel
                 </Button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ── Scanning: smooth editorial beam over photo ─────────────────── */}
+        {view === 'scanning' && (
+          <div className="space-y-4">
+            <div
+              className="relative w-full aspect-[4/3] rounded-[12px] overflow-hidden"
+              style={{
+                background: 'var(--surface)',
+                border: '2.5px solid var(--ink)',
+                boxShadow: '0 4px 0 var(--ink)',
+              }}
+            >
+              {photoUrl ? (
+                <img
+                  src={photoUrl}
+                  alt="Captured barcode"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div
+                  className="w-full h-full flex flex-col items-center justify-center gap-2"
+                  style={{ background: 'var(--bg-sunk)' }}
+                >
+                  <ScanBarcode size={34} strokeWidth={1.75} style={{ color: 'var(--ink)' }} aria-hidden="true" />
+                  {activeCode && (
+                    <span className="font-mono text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                      {activeCode}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Framing brackets */}
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6" aria-hidden="true">
+                <div className="relative w-full max-w-[260px] aspect-[16/9]">
+                  <span className="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] rounded-tl-[6px]" style={{ borderColor: 'var(--saffron)' }} />
+                  <span className="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] rounded-tr-[6px]" style={{ borderColor: 'var(--saffron)' }} />
+                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] rounded-bl-[6px]" style={{ borderColor: 'var(--saffron)' }} />
+                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] rounded-br-[6px]" style={{ borderColor: 'var(--saffron)' }} />
+                </div>
+              </div>
+
+              {/* Smooth spinach-green scan wash + hairline */}
+              <div
+                className="pointer-events-none absolute inset-0 overflow-hidden"
+                aria-hidden="true"
+              >
+                <div className="scan-beam absolute inset-x-0 top-0 h-full">
+                  <div
+                    className="w-full h-[56px] flex flex-col justify-end"
+                    style={{
+                      background: 'linear-gradient(180deg, rgba(30,107,62,0) 0%, rgba(30,107,62,0.22) 96%, rgba(30,107,62,0) 100%)',
+                    }}
+                  >
+                    <div
+                      className="w-full h-[3px]"
+                      style={{
+                        background: 'var(--fresh)',
+                        boxShadow: '0 0 12px rgba(30, 107, 62, 0.5)',
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="text-center space-y-1.5">
+              <p role="status" className="text-[15px] font-semibold" style={{ color: 'var(--ink)' }}>
+                {scanPhase === 'lookup' ? 'Matching product details…' : 'Reading barcode…'}
+              </p>
+              <p className="text-xs font-mono" style={{ color: 'var(--ink-muted)' }}>
+                {activeCode || 'Checking Open Food Facts'}
+              </p>
+            </div>
+
+            <div className="flex justify-center">
+              <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* ── Verified: smooth green Forage confirmation beat ────────────── */}
+        {view === 'verified' && draft && (
+          <div
+            className="rounded-[12px] px-5 py-8 flex flex-col items-center text-center gap-4 fade-in"
+            style={{
+              background: 'var(--fresh-tint)',
+              border: '2.5px solid var(--ink)',
+              boxShadow: '0 4px 0 var(--ink)',
+            }}
+          >
+            <div className="relative w-16 h-16 grid place-items-center">
+              <span
+                className="verify-ring absolute inset-0 rounded-full"
+                style={{ border: '3px solid var(--fresh)' }}
+                aria-hidden="true"
+              />
+              <span
+                className="verify-badge relative w-16 h-16 rounded-full grid place-items-center"
+                style={{
+                  background: 'var(--fresh)',
+                  border: '2.5px solid var(--ink)',
+                  boxShadow: '0 4px 0 var(--ink)',
+                }}
+              >
+                <svg
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path className="verify-check" d="M5 12.5 9.5 17 19 7" />
+                </svg>
+              </span>
+            </div>
+
+            <div className="verify-text space-y-1.5">
+              <p
+                className="text-xs font-bold uppercase tracking-wider"
+                style={{ color: 'var(--fresh)' }}
+              >
+                Verified
+              </p>
+              <p
+                className="text-[24px] leading-tight"
+                style={{ fontFamily: 'var(--font-display)', color: 'var(--ink)' }}
+              >
+                {draft.name}
+              </p>
+              <p className="text-xs font-mono" style={{ color: 'var(--ink-muted)' }}>
+                {draft.code}
+                {draft.quantity ? ` · ${draft.quantity}${draft.unit ? ` ${draft.unit}` : ''}` : ''}
+              </p>
+            </div>
+
+            <Button type="button" variant="secondary" size="sm" onClick={handleSkipVerify}>
+              Review now
+              <ArrowRight size={14} strokeWidth={2.25} />
+            </Button>
           </div>
         )}
 
@@ -781,39 +673,26 @@ export default function BarcodeScannerModal({
               <Button type="submit" className="flex-1" disabled={!manualCode.trim()}>
                 Look up barcode
               </Button>
-              <Button type="button" variant="secondary" onClick={handleRetryScan}>
+              <Button type="button" variant="secondary" onClick={handleResetToReady}>
                 <Camera size={16} strokeWidth={2} />
-                Camera
+                Photo
               </Button>
             </div>
           </form>
         )}
 
-        {/* ── Loading lookup ─────────────────────────────────────────────── */}
-        {view === 'looking_up' && (
-          <div className="py-8 flex flex-col items-center text-center gap-3">
-            <span className="spinner" aria-hidden="true" style={{ width: 22, height: 22, borderColor: 'var(--border)', borderTopColor: 'var(--ink)' }} />
-            <p role="status" className="text-[15px]" style={{ color: 'var(--ink)' }}>
-              Looking up <span className="font-mono font-semibold">{activeCode}</span>…
-            </p>
-            <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
-              Cancel
-            </Button>
-          </div>
-        )}
-
         {/* ── Editable preview before saving ─────────────────────────────── */}
         {view === 'preview' && draft && (
-          <form onSubmit={handleSaveDraft} className="space-y-4">
+          <form onSubmit={handleSaveDraft} className="space-y-4 fade-in">
             <div
               className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border px-3 py-2 text-xs"
-              style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
+              style={{ background: 'var(--fresh-tint)', borderColor: 'var(--fresh-soft)', color: 'var(--ink)' }}
             >
-              <span className="font-mono">{draft.code}</span>
-              <span className="truncate max-w-[220px]">
+              <span className="font-mono font-semibold">{draft.code}</span>
+              <span className="truncate max-w-[220px]" style={{ color: 'var(--ink-muted)' }}>
                 {[draft.brand, draft.rawName && draft.rawName.toLowerCase() !== draft.name.toLowerCase() ? `Label: ${draft.rawName}` : '']
                   .filter(Boolean)
-                  .join(' · ')}
+                  .join(' · ') || 'Open Food Facts'}
               </span>
             </div>
 
@@ -879,7 +758,7 @@ export default function BarcodeScannerModal({
                 <Plus size={16} strokeWidth={2.25} />
                 Add to fridge
               </Button>
-              <Button type="button" variant="secondary" onClick={handleRetryScan} disabled={saving}>
+              <Button type="button" variant="secondary" onClick={handleResetToReady} disabled={saving}>
                 <RotateCcw size={15} strokeWidth={2} />
                 Scan again
               </Button>
@@ -889,7 +768,7 @@ export default function BarcodeScannerModal({
 
         {/* ── Not found / lookup error ───────────────────────────────────── */}
         {(view === 'not_found' || view === 'error') && (
-          <div className="space-y-4 py-2">
+          <div className="space-y-4 py-2 fade-in">
             <p role="status" className="text-[15px] leading-relaxed" style={{ color: 'var(--ink)' }}>
               {view === 'not_found'
                 ? <>No match found for barcode <span className="font-mono font-semibold">{activeCode}</span> in Open Food Facts.</>
@@ -900,7 +779,7 @@ export default function BarcodeScannerModal({
                 <Plus size={16} strokeWidth={2.25} />
                 Add manually
               </Button>
-              <Button type="button" variant="secondary" onClick={handleRetryScan}>
+              <Button type="button" variant="secondary" onClick={handleResetToReady}>
                 <RotateCcw size={15} strokeWidth={2} />
                 Try again
               </Button>

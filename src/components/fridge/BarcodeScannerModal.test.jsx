@@ -1,24 +1,47 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BarcodeScannerModal from './BarcodeScannerModal'
 
-const origMediaDevices = navigator.mediaDevices
+const origCreateObjectURL = URL.createObjectURL
+const origRevokeObjectURL = URL.revokeObjectURL
+
+beforeEach(() => {
+  URL.createObjectURL = vi.fn(() => 'blob:mock-barcode-photo')
+  URL.revokeObjectURL = vi.fn()
+})
 
 afterEach(() => {
-  Object.defineProperty(navigator, 'mediaDevices', {
-    configurable: true,
-    value: origMediaDevices,
-  })
+  URL.createObjectURL = origCreateObjectURL
+  URL.revokeObjectURL = origRevokeObjectURL
   vi.restoreAllMocks()
 })
 
 describe('BarcodeScannerModal', () => {
-  it('falls back cleanly to manual barcode entry when camera is unavailable', async () => {
+  it('renders photo-first entry without starting live video or getUserMedia', () => {
+    const getUserMedia = vi.fn()
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
-      value: undefined,
+      value: { getUserMedia },
     })
+
+    render(
+      <BarcodeScannerModal
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onManualAdd={vi.fn()}
+        loadDetector={vi.fn()}
+        lookup={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /take photo/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /type barcode manually/i })).toBeInTheDocument()
+    expect(document.querySelector('video')).toBeNull()
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it('shows smooth scan state, green verification beat, and editable preview on photo match', async () => {
     const user = userEvent.setup()
     const onAdd = vi.fn().mockResolvedValue(undefined)
     const onClose = vi.fn()
@@ -32,25 +55,33 @@ describe('BarcodeScannerModal', () => {
         category: 'pantry',
         expires_on: '',
         brand: 'Ferrero',
+        rawName: 'Nutella',
         code: '3017620422003',
       },
     })
+    const decodeImageFile = vi.fn().mockResolvedValue('3017620422003')
 
     render(
       <BarcodeScannerModal
         onClose={onClose}
         onAdd={onAdd}
         onManualAdd={vi.fn()}
+        loadDetector={vi.fn().mockResolvedValue({})}
+        decodeImageFile={decodeImageFile}
         lookup={lookup}
-        loadDetector={vi.fn()}
+        minScanMs={30}
+        minLookupMs={20}
+        verifyHoldMs={80}
       />,
     )
 
-    expect(await screen.findByText(/camera access isn’t available/i)).toBeInTheDocument()
+    const input = screen.getByLabelText(/take a photo of a barcode/i)
+    const file = new File(['img'], 'barcode.jpg', { type: 'image/jpeg' })
+    fireEvent.change(input, { target: { files: [file] } })
 
-    await user.click(screen.getByRole('button', { name: /type barcode manually/i }))
-    await user.type(screen.getByLabelText(/barcode digits/i), '3017620422003')
-    await user.click(screen.getByRole('button', { name: /look up barcode/i }))
+    expect(await screen.findByText(/reading barcode|matching product details/i)).toBeInTheDocument()
+    expect(await screen.findByText(/^verified$/i)).toBeInTheDocument()
+    expect(screen.getByText('Nutella')).toBeInTheDocument()
 
     const nameInput = await screen.findByLabelText(/ingredient \*/i)
     expect(nameInput).toHaveValue('Nutella')
@@ -72,13 +103,69 @@ describe('BarcodeScannerModal', () => {
       })
       expect(onClose).toHaveBeenCalled()
     })
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-barcode-photo')
+  })
+
+  it('shows a helpful message when no barcode is found in the photo', async () => {
+    render(
+      <BarcodeScannerModal
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onManualAdd={vi.fn()}
+        loadDetector={vi.fn().mockResolvedValue({})}
+        decodeImageFile={vi.fn().mockResolvedValue(null)}
+        lookup={vi.fn()}
+        minScanMs={10}
+      />,
+    )
+
+    const input = screen.getByLabelText(/take a photo of a barcode/i)
+    fireEvent.change(input, { target: { files: [new File(['img'], 'blurry.jpg', { type: 'image/jpeg' })] } })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no barcode found in that photo/i)
+    expect(screen.getByRole('button', { name: /try another photo/i })).toBeInTheDocument()
+  })
+
+  it('supports manual lookup through green verification into editable preview and surfaces decode errors', async () => {
+    const user = userEvent.setup()
+    const lookup = vi.fn().mockResolvedValue({
+      status: 'found',
+      code: '0058800123456',
+      draft: {
+        name: 'Orange juice',
+        quantity: '1',
+        unit: 'L',
+        category: 'other',
+        expires_on: '',
+        brand: 'Oasis',
+        rawName: 'Orange',
+        code: '0058800123456',
+      },
+    })
+
+    render(
+      <BarcodeScannerModal
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onManualAdd={vi.fn()}
+        loadDetector={vi.fn()}
+        lookup={lookup}
+        minLookupMs={10}
+        verifyHoldMs={400}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: /type barcode manually/i }))
+    await user.type(screen.getByLabelText(/barcode digits/i), '0058800123456')
+    await user.click(screen.getByRole('button', { name: /look up barcode/i }))
+
+    expect(await screen.findByText(/^verified$/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /review now/i }))
+    expect(await screen.findByLabelText(/ingredient \*/i)).toHaveValue('Orange juice')
+    expect(screen.getByText(/label: orange/i)).toBeInTheDocument()
   })
 
   it('offers one-tap switch to manual add when barcode is not found', async () => {
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: undefined,
-    })
     const user = userEvent.setup()
     const onClose = vi.fn()
     const onManualAdd = vi.fn()
@@ -89,8 +176,9 @@ describe('BarcodeScannerModal', () => {
         onClose={onClose}
         onAdd={vi.fn()}
         onManualAdd={onManualAdd}
-        lookup={lookup}
         loadDetector={vi.fn()}
+        lookup={lookup}
+        minLookupMs={10}
       />,
     )
 
@@ -104,183 +192,22 @@ describe('BarcodeScannerModal', () => {
     expect(onManualAdd).toHaveBeenCalled()
   })
 
-  it('stops camera stream tracks when cancelled or unmounted', async () => {
-    const stopTrack = vi.fn()
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn().mockResolvedValue({
-          getTracks: () => [{ stop: stopTrack }],
-        }),
-      },
-    })
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    const loadDetector = vi.fn().mockResolvedValue({ detect: vi.fn().mockResolvedValue([]) })
-
-    render(
-      <BarcodeScannerModal
-        onClose={onClose}
-        onAdd={vi.fn()}
-        onManualAdd={vi.fn()}
-        loadDetector={loadDetector}
-        lookup={vi.fn()}
-      />,
-    )
-
-    await waitFor(() => expect(loadDetector).toHaveBeenCalled())
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
-    expect(stopTrack).toHaveBeenCalled()
-    expect(onClose).toHaveBeenCalled()
-  })
-
-  it('debounces duplicate detections of the same barcode within 3 seconds', async () => {
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn().mockResolvedValue({
-          getTracks: () => [{ stop: vi.fn() }],
-        }),
-      },
-    })
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-
-    // Pretend <video> is ready to decode frames immediately.
-    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
-      configurable: true,
-      get: () => 2,
-    })
-
-    let calls = 0
-    const detect = vi.fn().mockImplementation(async () => {
-      calls += 1
-      return [{ rawValue: '3017620422003' }]
-    })
-    const loadDetector = vi.fn().mockResolvedValue({ detect })
-    const lookup = vi.fn().mockResolvedValue({ status: 'not_found', code: '3017620422003' })
-
-    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      return setTimeout(() => cb(performance.now() + 250), 0)
-    })
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => clearTimeout(id))
-
+  it('surfaces photo decode errors with detail', async () => {
     render(
       <BarcodeScannerModal
         onClose={vi.fn()}
         onAdd={vi.fn()}
         onManualAdd={vi.fn()}
-        loadDetector={loadDetector}
-        lookup={lookup}
-      />,
-    )
-
-    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1))
-    expect(lookup).toHaveBeenCalledWith('3017620422003')
-    expect(calls).toBe(1)
-
-    rafSpy.mockRestore()
-  })
-
-  it('shows live status and lets users tap Scan now for immediate feedback', async () => {
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn().mockResolvedValue({
-          getTracks: () => [{ stop: vi.fn() }],
-        }),
-      },
-    })
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
-      configurable: true,
-      get: () => 2,
-    })
-
-    const detect = vi.fn().mockResolvedValue([])
-    const loadDetector = vi.fn().mockResolvedValue({ detect })
-    const user = userEvent.setup()
-
-    render(
-      <BarcodeScannerModal
-        onClose={vi.fn()}
-        onAdd={vi.fn()}
-        onManualAdd={vi.fn()}
-        loadDetector={loadDetector}
+        loadDetector={vi.fn().mockResolvedValue({})}
+        decodeImageFile={vi.fn().mockRejectedValue(new Error('wasm decode failed'))}
         lookup={vi.fn()}
       />,
     )
 
-    expect(await screen.findByText(/^scanning live$/i)).toBeInTheDocument()
-    const scanNowBtn = screen.getByRole('button', { name: /scan now/i })
-    expect(scanNowBtn).toBeEnabled()
+    const input = screen.getByLabelText(/take a photo of a barcode/i)
+    fireEvent.change(input, { target: { files: [new File(['img'], 'bad.jpg', { type: 'image/jpeg' })] } })
 
-    await user.click(scanNowBtn)
-    expect(await screen.findByText(/no barcode spotted yet/i)).toBeInTheDocument()
-    expect(detect).toHaveBeenCalled()
-  })
-
-  it('surfaces decode errors instead of failing silently', async () => {
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn().mockResolvedValue({
-          getTracks: () => [{ stop: vi.fn() }],
-        }),
-      },
-    })
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
-      configurable: true,
-      get: () => 2,
-    })
-
-    const loadDetector = vi.fn().mockResolvedValue({
-      detect: vi.fn().mockRejectedValue(new Error('wasm crash')),
-    })
-    const user = userEvent.setup()
-
-    render(
-      <BarcodeScannerModal
-        onClose={vi.fn()}
-        onAdd={vi.fn()}
-        onManualAdd={vi.fn()}
-        loadDetector={loadDetector}
-        lookup={vi.fn()}
-      />,
-    )
-
-    const scanNowBtn = await screen.findByRole('button', { name: /scan now/i })
-    await user.click(scanNowBtn)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/could not decode/i)
-    expect(screen.getByText(/wasm crash/i)).toBeInTheDocument()
-  })
-
-  it('retries without resolution constraints on OverconstrainedError and shows Take photo fallback', async () => {
-    const err = Object.assign(new Error('bad dims'), { name: 'OverconstrainedError' })
-    const getUserMedia = vi
-      .fn()
-      .mockRejectedValueOnce(err)
-      .mockResolvedValueOnce({ getTracks: () => [{ stop: vi.fn() }] })
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getUserMedia },
-    })
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-
-    render(
-      <BarcodeScannerModal
-        onClose={vi.fn()}
-        onAdd={vi.fn()}
-        onManualAdd={vi.fn()}
-        loadDetector={vi.fn().mockResolvedValue({ detect: vi.fn().mockResolvedValue([]) })}
-        lookup={vi.fn()}
-      />,
-    )
-
-    expect(await screen.findByText(/^scanning live$/i)).toBeInTheDocument()
-    expect(getUserMedia).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('button', { name: /take photo/i })).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not read that photo/i)
+    expect(screen.getByText(/wasm decode failed/i)).toBeInTheDocument()
   })
 })

@@ -167,6 +167,48 @@
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
+/* Barcode photo scan beam & smooth green verification beat */
+.scan-beam {
+  animation: scanBeam 1.55s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+}
+@keyframes scanBeam {
+  from { transform: translate3d(0, 0%, 0); }
+  to   { transform: translate3d(0, calc(100% - 56px), 0); }
+}
+
+.verify-badge {
+  animation: verifyBadgeIn 0.48s cubic-bezier(0.38, 1.21, 0.22, 1) backwards;
+}
+@keyframes verifyBadgeIn {
+  from { opacity: 0; transform: scale(0.76); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.verify-ring {
+  animation: verifyRingIn 0.72s cubic-bezier(0.34, 0.80, 0.34, 1) forwards;
+}
+@keyframes verifyRingIn {
+  from { opacity: 0.65; transform: scale(0.85); }
+  to   { opacity: 0; transform: scale(1.42); }
+}
+
+.verify-check {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: verifyCheckDraw 0.38s cubic-bezier(0.34, 0.80, 0.34, 1) 0.16s forwards;
+}
+@keyframes verifyCheckDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+.verify-text {
+  animation: verifyTextIn 0.3s cubic-bezier(0.34, 0.80, 0.34, 1) 0.22s backwards;
+}
+@keyframes verifyTextIn {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
