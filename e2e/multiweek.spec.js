@@ -59,7 +59,7 @@ test('Copy to next week adds 3 rows and a second press adds none', async ({ page
   await page.goto('/schedule')
   await expect(page.getByText(/3 meals planned/)).toBeVisible()
 
-  const copyBtn = page.getByRole('button', { name: 'Copy to next week' })
+  const copyBtn = page.getByRole('button', { name: 'Copy week' })
   await copyBtn.click()
 
   await expect(page.getByRole('alert').filter({ hasText: /Copied 3 meals to the week of/ })).toBeVisible()
