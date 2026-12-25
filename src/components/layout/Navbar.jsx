@@ -1,6 +1,5 @@
 import { NavLink, Link, useNavigate } from 'react-router-dom'
-import { Refrigerator, UtensilsCrossed, Bookmark, CalendarDays, History, LogOut } from 'lucide-react'
-import { signOutWithGuard } from '../../lib/signOut'
+import { Refrigerator, UtensilsCrossed, Bookmark, CalendarDays, History } from 'lucide-react'
 import { shownName } from '../../lib/preferences'
 import { HUES } from '../../lib/hues'
 import Produce from '../ui/Produce'
@@ -70,14 +69,11 @@ export default function Navbar({ user }) {
             ))}
           </nav>
 
-          <div className="ml-auto flex items-center gap-4">
+          <div className="ml-auto flex items-center">
             <Link to="/profile" className="flex items-center gap-2.5 group" aria-label="Profile and settings">
               <Avatar user={user} />
               <span className="text-[15px] font-semibold group-hover:underline underline-offset-4">{shownName(user)}</span>
             </Link>
-            <button onClick={() => signOutWithGuard(user.id)} className="text-[15px] font-semibold underline-offset-4 hover:underline" style={{ color: 'var(--ink-muted)' }}>
-              Sign out
-            </button>
           </div>
         </div>
       </header>
@@ -85,12 +81,9 @@ export default function Navbar({ user }) {
       {/* ── Mobile: slim top bar ───────────────────────────────────── */}
       <header className="md:hidden sticky top-0 z-40 flex items-center justify-between px-4 h-14 border-b" style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}>
         <Wordmark />
-        <div className="flex items-center gap-1">
-          <button onClick={() => navigate('/profile')} aria-label="Profile and settings" className="p-1"><Avatar user={user} size={34} /></button>
-          <button onClick={() => signOutWithGuard(user.id)} className="p-2 rounded-[10px]" style={{ color: 'var(--ink-muted)' }} aria-label="Sign out">
-            <LogOut size={18} strokeWidth={1.75} />
-          </button>
-        </div>
+        <button onClick={() => navigate('/profile')} aria-label="Profile and settings" className="p-1">
+          <Avatar user={user} size={34} />
+        </button>
       </header>
 
       {/* ── Mobile: bottom tab bar ─────────────────────────────────── */}
