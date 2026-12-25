@@ -17,7 +17,8 @@ function inlineMainCss() {
         const cssAsset = bundle[fileName]
         if (!cssAsset || cssAsset.type !== 'asset') return match
         const css = String(cssAsset.source)
-        delete bundle[fileName]
+        // Keep bundle[fileName] emitted so Vite's __vitePreload CSS dependency
+        // map for lazy chunks never 404s or throws offline (and Workbox precaches it).
         return `<style>${css}</style>`
       })
       htmlAsset.source = html

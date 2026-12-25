@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from 'react'
+import { useState } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Navbar from './Navbar'
 import { HeaderSlotContext } from './headerSlotContext'
@@ -7,18 +7,16 @@ import { usePageTitle } from '../../hooks/usePageTitle'
 import OfflineBanner from '../ui/OfflineBanner'
 import ErrorBoundary from '../ui/ErrorBoundary'
 import SyncNotifier from '../ui/SyncNotifier'
-import LoadingScreen from '../ui/LoadingScreen'
 import { useSyncManager } from '../../hooks/useSyncManager'
 import { useRecipesPrefetch } from '../../hooks/useRecipesPrefetch'
-
-const FridgePage       = lazy(() => import('../fridge/FridgePage'))
-const RecipesPage      = lazy(() => import('../fridge/RecipesPage'))
-const SharedRecipePage = lazy(() => import('../recipes/SharedRecipePage'))
-const SavedPage        = lazy(() => import('../saved/SavedPage'))
-const HistoryPage      = lazy(() => import('../history/HistoryPage'))
-const SchedulePage     = lazy(() => import('../schedule/SchedulePage'))
-const ProfilePage      = lazy(() => import('../profile/ProfilePage'))
-const PrivacyPage      = lazy(() => import('../legal/PrivacyPage'))
+import FridgePage from '../fridge/FridgePage'
+import RecipesPage from '../fridge/RecipesPage'
+import SharedRecipePage from '../recipes/SharedRecipePage'
+import SavedPage from '../saved/SavedPage'
+import HistoryPage from '../history/HistoryPage'
+import SchedulePage from '../schedule/SchedulePage'
+import ProfilePage from '../profile/ProfilePage'
+import PrivacyPage from '../legal/PrivacyPage'
 
 export default function ProtectedLayout({ user }) {
   usePageTitle()
@@ -37,19 +35,17 @@ export default function ProtectedLayout({ user }) {
         <div ref={setSlot} />
         <main className="pb-24 md:pb-0">
           <ErrorBoundary resetKey={pathname}>
-            <Suspense fallback={<LoadingScreen subtitle="Opening your kitchen…" />}>
-              <Routes>
-                <Route path="/fridge"   element={<FridgePage  user={user} />} />
-                <Route path="/recipes"  element={<RecipesPage user={user} />} />
-                <Route path="/r/:id"    element={<SharedRecipePage user={user} />} />
-                <Route path="/saved"    element={<SavedPage   user={user} />} />
-                <Route path="/history"  element={<HistoryPage  user={user} />} />
-                <Route path="/schedule" element={<SchedulePage user={user} />} />
-                <Route path="/profile"  element={<ProfilePage  user={user} />} />
-                <Route path="/privacy"  element={<PrivacyPage  user={user} />} />
-                <Route path="*"         element={<Navigate to="/fridge" replace />} />
-              </Routes>
-            </Suspense>
+            <Routes>
+              <Route path="/fridge"   element={<FridgePage  user={user} />} />
+              <Route path="/recipes"  element={<RecipesPage user={user} />} />
+              <Route path="/r/:id"    element={<SharedRecipePage user={user} />} />
+              <Route path="/saved"    element={<SavedPage   user={user} />} />
+              <Route path="/history"  element={<HistoryPage  user={user} />} />
+              <Route path="/schedule" element={<SchedulePage user={user} />} />
+              <Route path="/profile"  element={<ProfilePage  user={user} />} />
+              <Route path="/privacy"  element={<PrivacyPage  user={user} />} />
+              <Route path="*"         element={<Navigate to="/fridge" replace />} />
+            </Routes>
           </ErrorBoundary>
         </main>
       </HeaderSlotContext.Provider>
