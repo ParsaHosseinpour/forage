@@ -11,20 +11,21 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 ## What it does
 
 - **Landing page.** Signed-out visitors land on a public front page at `/` with a live demo: tap ingredients on and off and watch recipes re-rank. Sign in and sign up live at `/login`.
-- **Fridge.** An organised text index: categories (produce, dairy, protein, grains, pantry, frozen) down the left, ingredients in columns with quantities on the right, alphabetical within each category. Search filters the list; tap any ingredient to edit or remove it. Add ingredients one at a time (autocomplete fills unit and category) or paste a whole list at once ("500g chicken, 2 eggs, handful basil") and let it parse itself. Adding more of something you already have merges quantities instead of duplicating rows. The add form stays open so you can enter several in a row.
+- **Fridge.** An organised text index: categories (produce, dairy, protein, grains, pantry, frozen) down the left, ingredients in columns with quantities on the right, alphabetical within each category. Optional expiry dates highlight items in a **Use soon** section and on matching recipe cards. Search filters the list; tap any ingredient to edit or remove it. Add ingredients one at a time (autocomplete fills unit and category) or paste a whole list at once ("500g chicken, 2 eggs, handful basil") and let it parse itself. Adding more of something you already have merges quantities instead of duplicating rows (keeping the earlier expiry date). The add form stays open so you can enter several in a row.
 - **Pantry staples.** Switch on the always-on-hand basics (salt, oil, garlic, eggs...) once; they are silently included in every recipe match, shopping list and cook deduction without tracking quantities. They live as a checklist at the bottom of the Fridge page.
-- **Recipe search.** Matches your fridge and pantry against our own recipe database, weighted so recipes using more of what you have rank higher, and so a missing protein counts very differently from a missing pinch of spice. Every recipe shows an ingredient bar, one segment per ingredient (filled = in your fridge, outlined = still to buy). Filter by diet and time, sort by best match, fewest missing, most matching or quickest, and scale servings. A long ingredient list collapses to a few chips.
-- **Recipe detail.** Ingredients split into "have" and "need to buy", a servings scaler that live-recalculates every quantity (proper fractions, not decimals), and step-by-step instructions.
+- **Recipe search.** Matches your fridge and pantry against our own 949-recipe database (~60 ms with pre-normalized ingredients), weighted so recipes using more of what you have rank higher, and so a missing protein counts very differently from a missing pinch of spice. Includes title search, cuisine chips, a compact mobile **Filters** sheet (sort, cuisine, diet, cook time, servings, matching ingredients), prefetching and scroll-ahead pagination, and persistent scroll position across tab switches. Every recipe shows an ingredient bar, one segment per ingredient (filled = in your fridge, outlined = still to buy).
+- **Recipe detail and sharing.** Ingredients split into "have" and "need to buy", a servings scaler that live-recalculates every quantity (proper fractions, not decimals), step-by-step instructions, and public shareable links at `/r/:id` (indexed via `sitemap.xml` and `robots.txt`).
+- **Hands-free Cook mode.** Full-screen step-by-step cooking view with Screen Wake Lock, auto-detected countdown timers that keep running across steps (with chime + vibration alerts), a slide-over ingredient checklist, **Read aloud** with an **Auto-read** toggle (browser `speechSynthesis`), and opt-in **Voice commands** (`SpeechRecognition`: "next", "back", "repeat", "pause", "read") that automatically pause while reading aloud.
 - **"I cooked this".** Deducts exactly what you used from your fridge. Handles unit mismatches (recipe says "2 chicken breasts", your fridge has "500g chicken breast": it estimates the conversion and lets you adjust it), then logs the meal to history.
-- **Saved recipes and shopping list.** Heart a recipe to save it. The shopping list is built live from your saved recipes plus your planned meals, grouped by recipe, with anything you already have hidden by default. Choose how far ahead it looks (this week, the next 2 weeks or the next 4); each planned meal says when it is planned, so the same recipe on two days stays two entries.
+- **Saved recipes and shopping list.** Heart a recipe to save it. The shopping list is built live from your saved recipes plus your planned meals, grouped by recipe, with anything you already have hidden by default. Tick off items you bought and send them straight back into your fridge in one tap (**Add checked to fridge**). Choose how far ahead it looks (this week, the next 2 weeks or the next 4); each planned meal says when it is planned, so the same recipe on two days stays two entries.
 - **Buy missing ingredients.** Calm top action bar with an Instacart list preview modal (ready for the future `/api/instacart` hook), one-tap plain-text copy, a CA / US region toggle, and expandable single-item Instacart and Amazon links configured from one file (`src/lib/shoppingLinks.js`, plain non-affiliate links until tags are set).
 - **Cooking history.** A timeline of everything you've cooked, taggable by meal type, rateable on a five-point scale, with a weekly summary and a "cook again" shortcut.
-- **Weekly meal planner.** A 7-day grid with 4 slots per day. Browse any week, schedule a recipe into any week up to 12 weeks ahead from the recipe page, copy a week into the next one (meals already there are skipped), and cook straight from the plan (same deduction flow as the recipe page).
-- **Profile and settings.** Display name, default servings and default diet (used as the starting filters on Recipes), store region (CA / US), password change, sign out, and delete account (behind a type-your-email confirmation).
+- **Weekly meal planner.** A 7-day grid with 4 slots per day and an in-page meal picker modal (`Saved`, `From fridge`, and live search across all 949 recipes). Browse any week, schedule a recipe into any week up to 12 weeks ahead from the recipe page or planner, copy a week into the next one (meals already there are skipped), and cook straight from the plan (same deduction flow as the recipe page).
+- **Profile and settings.** Display name, default servings and default diet (used as the starting filters on Recipes), store region (CA / US), password change, sign out, a 1-tap **Send feedback** button (GitHub Issues), and delete account (behind a type-your-email confirmation).
 - **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Offline viewing and editing covers **fridge and pantry staples only**: your last saved copy stays visible with its timestamp, and changes are queued and synced when you reconnect (sign-out warns before discarding unsynced changes). Other pages still need a connection and show a clear offline message instead of an empty screen. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
 - **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Error boundaries wrap the app and each page so one broken screen cannot take the whole app down, and navigating away resets the error. Each page sets its own tab title.
 - **Auth.** Google sign-in plus email sign-up, sign-in, forgot-password, and resend-confirmation flows, sent via Forage-branded HTML templates (`supabase/templates/`) over Resend custom SMTP (3,000 emails/month on the live project instead of Supabase's default 2/hour limit).
-- **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, third-party services, immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or analytics cookies).
+- **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, Cook Mode microphone and speech handling, third-party services (including Resend), immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or analytics cookies).
 
 ---
 
@@ -97,6 +98,7 @@ supabase_step22_recipe_pagination.sql # adds p_offset pagination to search_by_in
 supabase_step23_recipe_ranking_and_images.sql # ranks by match ratio, excludes imageless recipes, re-grants execute (supersedes step 22)
 supabase_step24_security_hardening.sql # pins function search_path, revokes trigger RPC execute, hardens RLS & initPlan
 supabase_step25_search_performance.sql # pre-normalizes recipes.norm_ingredients & materializes search CTEs (~40x faster)
+supabase_step26_expiry_and_search.sql # optional fridge_items.expires_on + p_query / p_cuisine search args
 ```
 
 > The three ingredient-normalization files all define the same `normalize_ingredient()` function. They were iterated on in the same pass and are all safe to run (`create or replace`), but `supabase_step15_migration.sql` is the authoritative final version.
@@ -187,7 +189,7 @@ npm run dev
 ### 6. Run tests
 
 ```bash
-npm test                                               # 264 Vitest unit & component tests
+npm test                                               # 296 Vitest unit & component tests
 npm run test:e2e                                       # Playwright e2e against the built app
 PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run test:e2e   # if using a preinstalled Chromium
 ```
@@ -222,28 +224,32 @@ src/
 │   ├── auth/        # Sign in / sign up / forgot password / reset password
 │   ├── fridge/      # FridgePage + FridgeIndex (text index), IngredientSheet (edit/remove),
 │   │                #   AddIngredientForm (single + smart paste), RecipesPage (search results)
-│   ├── recipes/     # RecipeCard, detail view, filters, servings scaler, Cook It + schedule modals
-│   ├── saved/       # Saved recipes + shopping list (smart-hide, per-recipe grouping)
-│   ├── schedule/    # Weekly meal planner
+│   ├── recipes/     # RecipeCard, detail view, SharedRecipePage (/r/:id), CookMode, FilterBar + Filters sheet,
+│   │                #   servings scaler, Cook It + schedule modals
+│   ├── saved/       # Saved recipes + shopping list (smart-hide, per-recipe grouping, Add checked to fridge)
+│   ├── schedule/    # Weekly meal planner + PlanMealModal (Saved / From fridge / live search picker)
 │   ├── history/     # Cooking history timeline + recipe preview modal
-│   ├── profile/     # Profile and settings, account deletion
+│   ├── profile/     # Profile and settings, feedback link, account deletion
 │   ├── layout/      # Navbar (masthead + mobile tab bar), PageHeader (portal colour band)
 │   └── ui/          # Button, Input, Toast, Produce (illustrations), glyphs, autocomplete, buy button,
-│                    #   ErrorBoundary, OfflineBanner, OfflineNotice, SyncNotifier, PwaUpdater, ConfigMissing
+│                    #   LoadingScreen, ErrorBoundary, OfflineBanner, OfflineNotice, SyncNotifier, PwaUpdater, ConfigMissing
 ├── hooks/           # One hook per data domain (useFridge, usePantry, useMealPlan, ...) plus
-│                    #   useDialog, useDeferredDelete (undo), useBackToClose, usePageTitle,
-│                    #   useOnlineStatus, useSyncManager, useSyncStatus, useInstallPrompt
+│                    #   useReadAloud, useVoiceCommands, useRecipesPrefetch, useDialog, useDeferredDelete (undo),
+│                    #   useBackToClose, usePageTitle, useOnlineStatus, useSyncManager, useSyncStatus, useInstallPrompt
 ├── lib/
 │   ├── supabaseConfig.js    # Reads the Supabase URL and anon key from env vars
 │   ├── installPrompt.js     # Captures the browser's install event at startup
 │   ├── supabase.js          # All Supabase queries in one place
 │   ├── fridgePlan.js        # Shared add/merge logic used online and offline
+│   ├── expiry.js            # Optional expiry date parsing and "Use soon" urgency helpers
 │   ├── outbox.js            # Per-user localStorage cache and offline operation queue
 │   ├── syncEngine.js        # Ordered queue replay engine with retry/conflict rules
 │   ├── syncApi.js           # Supabase adapter used by syncEngine
 │   ├── signOut.js           # Clears offline data on sign-out and warns if unsynced changes exist
-│   ├── recipeDb.js          # Recipe search/match/sort logic + ingredient normalization
+│   ├── recipeDb.js          # Recipe search/match/sort logic + cuisine options + ingredient normalization
+│   ├── recipesViewCache.js  # Preserves loaded recipe pages, scroll position, and deduped prefetch
 │   ├── recipeEngine.js      # Thin public API over recipeDb
+│   ├── cookTimers.js        # Auto-detects countdown timers inside instruction text for Cook Mode
 │   ├── cookUtils.js         # Unit conversion + deduction planning for "Cook It"
 │   ├── unitNorm.js          # Quantity merge/conversion helpers
 │   ├── ingredientParser.js  # Natural-language ingredient parsing (smart paste)
@@ -260,7 +266,7 @@ src/
 ├── index.css                # Design tokens
 └── main.jsx
 e2e/                 # Playwright end-to-end specs + in-memory Supabase mock backend
-public/                      # favicon.svg, app icons, og-image.jpg, and official brands/ SVGs
+public/                      # favicon.svg, app icons, og-image.jpg, robots.txt, sitemap.xml, and brands/ SVGs
 supabase/templates/          # Forage-branded HTML email templates for Supabase Auth
 vite.config.js               # Vite + Tailwind + PWA (manifest, service worker rules)
 vitest.config.js             # Vitest unit/component test config
@@ -322,3 +328,8 @@ supabase_*.sql               # Migrations, run in the order listed above
 - [x] 50 original Iranian recipes + 949 / 949 live recipe photos in Supabase Storage
 - [x] Redesigned shopping list buying flow (centralized store links, CA/US region, official brand logos)
 - [x] Open Graph / Twitter social preview card and HTTP security headers
+- [x] Fast pre-normalized search (`~60 ms`), prefetching, scroll-ahead pagination, and custom loading screen
+- [x] Optional fridge expiry dates ("Use soon"), Shopping → Fridge, title search, cuisine chips, and compact mobile Filters sheet
+- [x] Redesigned weekly meal planner with in-page `PlanMealModal` picker
+- [x] Hands-free Cook Mode (Screen Wake Lock, auto-detected timers, ingredient checklist, Read Aloud + Auto-read, opt-in Voice commands)
+- [x] Public shareable recipe pages (`/r/:id`), `sitemap.xml` (951 URLs), `robots.txt`, and 1-tap feedback button

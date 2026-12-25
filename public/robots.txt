@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /fridge
+Disallow: /recipes
+Disallow: /saved
+Disallow: /schedule
+Disallow: /history
+Disallow: /profile
+Disallow: /reset-password
+
+Sitemap: https://forages.cv/sitemap.xml

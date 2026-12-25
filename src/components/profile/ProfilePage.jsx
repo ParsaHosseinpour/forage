@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { LogOut, TriangleAlert } from 'lucide-react'
+import { LogOut, TriangleAlert, MessageSquare } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import { useToast } from '../ui/toastContext'
@@ -280,6 +280,22 @@ export default function ProfilePage({ user }) {
             <LogOut size={16} strokeWidth={1.75} />
             Sign out
           </Button>
+        </Section>
+
+        {/* Feedback */}
+        <Section
+          title="Feedback & bugs"
+          description="Found a bug, missing an ingredient, or have an idea? Send a quick note on GitHub."
+        >
+          <a
+            href="https://github.com/ParsaHosseinpour/forage/issues/new?title=Feedback%3A%20"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center gap-2 font-bold rounded-full cursor-pointer select-none transition-[transform,box-shadow,background-color] duration-100 border-2 border-[var(--ink)] shadow-[0_3px_0_var(--ink)] active:translate-y-[2px] active:shadow-[0_1px_0_var(--ink)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--bg-sunk)] px-5 py-2.5 text-[15px]"
+          >
+            <MessageSquare size={16} strokeWidth={1.75} />
+            Send feedback
+          </a>
         </Section>
 
         {/* Privacy & cookies */}

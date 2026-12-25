@@ -40,6 +40,7 @@ export default defineConfig({
         // The app shell (HTML, JS, CSS, icons) is precached so the site opens offline.
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
         navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/sitemap\.xml$/, /^\/robots\.txt$/],
         cleanupOutdatedCaches: true,
         // Deliberately NOT cached: Supabase API and auth responses (stale or
         // per-user data is worse than none) and recipe photos from other
