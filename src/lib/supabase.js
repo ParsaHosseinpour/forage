@@ -29,11 +29,19 @@ export const supabase = createClient(
 
 // ─── Auth helpers ────────────────────────────────────────────────────────────
 
-export const signUp = (email, password) =>
-  supabase.auth.signUp({ email, password })
+export const signUp = (email, password, captchaToken) =>
+  supabase.auth.signUp({
+    email,
+    password,
+    ...(captchaToken ? { options: { captchaToken } } : {}),
+  })
 
-export const signIn = (email, password) =>
-  supabase.auth.signInWithPassword({ email, password })
+export const signIn = (email, password, captchaToken) =>
+  supabase.auth.signInWithPassword({
+    email,
+    password,
+    ...(captchaToken ? { options: { captchaToken } } : {}),
+  })
 
 export const signInWithGoogle = (redirectTo) =>
   supabase.auth.signInWithOAuth({
@@ -60,9 +68,10 @@ export const getSession = () =>
 
 /** Send a password-reset email. Supabase redirects the user to redirectTo
  *  with a recovery token in the URL hash once they click the email link. */
-export const requestPasswordReset = (email) =>
+export const requestPasswordReset = (email, captchaToken) =>
   supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${window.location.origin}/reset-password`,
+    ...(captchaToken ? { captchaToken } : {}),
   })
 
 /** Set a new password — only works while a recovery session is active
@@ -71,11 +80,14 @@ export const updatePassword = (newPassword) =>
   supabase.auth.updateUser({ password: newPassword })
 
 /** Resend the signup confirmation email (e.g. if the first one expired). */
-export const resendConfirmationEmail = (email) =>
+export const resendConfirmationEmail = (email, captchaToken) =>
   supabase.auth.resend({
     type:  'signup',
     email,
-    options: { emailRedirectTo: `${window.location.origin}/fridge` },
+    options: {
+      emailRedirectTo: `${window.location.origin}/fridge`,
+      ...(captchaToken ? { captchaToken } : {}),
+    },
   })
 
 // ─── Fridge helpers ──────────────────────────────────────────────────────────

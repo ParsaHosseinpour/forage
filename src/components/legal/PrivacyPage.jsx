@@ -128,6 +128,7 @@ export default function PrivacyPage({ user = null }) {
             <li><strong>Supabase</strong> for sign-in (including optional OAuth 2.1 tokens for AI agents), database hosting, and Storage for original Iranian recipe photos.</li>
             <li><strong>Resend</strong> (connected to Supabase Auth) to deliver account emails such as sign-up confirmation and password reset links.</li>
             <li><strong>Google Sign-In</strong> (optional, only if you choose “Continue with Google”), which shares your Google account email and basic profile info with Supabase Auth to sign you in.</li>
+            <li><strong>Cloudflare Turnstile</strong> (on the sign-in, sign-up, and password-reset page when enabled) to prevent automated bot abuse without image puzzles.</li>
             <li><strong>Vercel</strong> for web hosting, basic server/request logs, and cookieless <strong>Web Analytics &amp; Speed Insights</strong> (aggregate pageviews, referrers, device type, and load-speed metrics without cookies or cross-site tracking).</li>
             <li><strong>Google Fonts</strong> (only if enabled in Cookie settings), which receives your IP address when fonts are requested.</li>
             <li><strong>External image hosts</strong> (<code>www.themealdb.com</code> and <code>img.sndimg.com</code>) when a recipe displays a photo from its original dataset source.</li>

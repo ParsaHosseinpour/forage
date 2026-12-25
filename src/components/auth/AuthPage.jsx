@@ -5,6 +5,7 @@ import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import { Eye, EyeOff, ArrowLeft } from 'lucide-react'
 import Produce from '../ui/Produce'
+import TurnstileWidget from './TurnstileWidget'
 
 function GoogleIcon() {
   return (
@@ -33,6 +34,10 @@ export default function AuthPage() {
   const [showResend, setShowResend] = useState(false)
   // Lightweight 60s client cooldown after sending auth emails (server limits remain the real guard)
   const [emailCooldown, setEmailCooldown] = useState(0)
+  // Cloudflare Turnstile (active only when VITE_TURNSTILE_SITE_KEY is configured)
+  const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY || '').trim()
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [captchaReset, setCaptchaReset] = useState(0)
 
   useEffect(() => {
     if (emailCooldown <= 0) return undefined
@@ -45,6 +50,9 @@ export default function AuthPage() {
     if (err?.status === 429 || /rate limit|too many requests|for security purposes/i.test(msg)) {
       return 'Too many attempts — please wait a minute before trying again.'
     }
+    if (/captcha/i.test(msg)) {
+      return 'Security check failed or expired — please complete the check and try again.'
+    }
     return msg
   }
 
@@ -53,24 +61,28 @@ export default function AuthPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     if ((mode === 'signup' || mode === 'forgot') && emailCooldown > 0) return
+    if (turnstileSiteKey && !captchaToken) {
+      setError('Please complete the security check first.')
+      return
+    }
     resetMessages()
     setLoading(true)
 
     try {
       if (mode === 'signup') {
-        const { error } = await signUp(email, password)
+        const { error } = await signUp(email, password, captchaToken || undefined)
         if (error) throw error
         setSuccess('Check your email to confirm your account, then sign in.')
         setEmailCooldown(60)
 
       } else if (mode === 'forgot') {
-        const { error } = await requestPasswordReset(email)
+        const { error } = await requestPasswordReset(email, captchaToken || undefined)
         if (error) throw error
         setSuccess("Check your email for a password reset link.")
         setEmailCooldown(60)
 
       } else {
-        const { error } = await signIn(email, password)
+        const { error } = await signIn(email, password, captchaToken || undefined)
         if (error) throw error
         // useAuth in App.jsx will detect the new session automatically
       }
@@ -82,6 +94,7 @@ export default function AuthPage() {
         setShowResend(true)
       }
     } finally {
+      if (turnstileSiteKey) setCaptchaReset(n => n + 1)
       setLoading(false)
     }
   }
@@ -100,10 +113,14 @@ export default function AuthPage() {
 
   const handleResend = async () => {
     if (emailCooldown > 0) return
+    if (turnstileSiteKey && !captchaToken) {
+      setError('Please complete the security check first.')
+      return
+    }
     setLoading(true)
     setError('')
     try {
-      const { error } = await resendConfirmationEmail(email)
+      const { error } = await resendConfirmationEmail(email, captchaToken || undefined)
       if (error) throw error
       setSuccess('Confirmation email resent — check your inbox.')
       setShowResend(false)
@@ -111,6 +128,7 @@ export default function AuthPage() {
     } catch (err) {
       setError(formatAuthError(err))
     } finally {
+      if (turnstileSiteKey) setCaptchaReset(n => n + 1)
       setLoading(false)
     }
   }
@@ -249,6 +267,14 @@ export default function AuthPage() {
                  style={{ color: 'var(--fresh)', background: 'var(--fresh-tint)' }}>
                 {success}
               </p>
+            )}
+
+            {turnstileSiteKey && (
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                resetKey={captchaReset}
+                onVerify={setCaptchaToken}
+              />
             )}
 
             <Button
