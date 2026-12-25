@@ -133,20 +133,31 @@ function PublicSharedRecipe({ recipe }) {
 
       <main className="max-w-5xl mx-auto px-5 py-8 fade-in">
         {recipe.image && (
-          <div className="rounded-[12px] overflow-hidden mb-8"
+          <div className="rounded-[12px] overflow-hidden mb-5 sm:mb-8"
                style={{ height: 'clamp(200px, 32vw, 380px)', background: 'var(--bg-sunk)', border: '2.5px solid var(--ink)' }}>
             <img src={recipe.image} alt={recipe.title} className="w-full h-full object-cover" />
           </div>
         )}
 
-        <div className="mb-8">
-          <div className="flex items-start justify-between gap-4 mb-4">
-            <h1 className="text-4xl sm:text-5xl leading-[1.05]">{recipe.title}</h1>
-            <Button variant="secondary" size="sm" onClick={handleShare} aria-label="Share recipe link">
-              {copied
-                ? <><Check size={15} style={{ color: 'var(--fresh)' }} /> Copied</>
-                : <><Share2 size={15} /> Share</>}
-            </Button>
+        <div className="mb-7 sm:mb-8">
+          <div className="flex items-start justify-between gap-3 mb-3">
+            <h1 className="flex-1 min-w-0 break-words text-[32px] sm:text-5xl leading-[1.08]">{recipe.title}</h1>
+            <button
+              type="button"
+              onClick={handleShare}
+              title={copied ? 'Link copied' : 'Share recipe'}
+              aria-label={copied ? 'Link copied' : 'Share recipe link'}
+              className="flex items-center justify-center rounded-full border-2 flex-shrink-0 mt-0.5 transition-colors duration-100"
+              style={{
+                width: 44,
+                height: 44,
+                background: copied ? 'var(--fresh-tint)' : '#fff',
+                borderColor: 'var(--ink)',
+                color: copied ? 'var(--fresh)' : 'var(--ink)',
+              }}
+            >
+              {copied ? <Check size={20} strokeWidth={2.25} /> : <Share2 size={19} strokeWidth={2} />}
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-sm mb-4" style={{ color: 'var(--ink-muted)' }}>

@@ -147,38 +147,54 @@ export default function RecipeDetail({
 
       {/* Hero image */}
       {(recipe.image || detail?.image) && (
-        <div className="rounded-[10px] overflow-hidden mb-8"
-             style={{ height: 'clamp(180px, 26vw, 320px)', background: 'var(--bg-sunk)', border: '2.5px solid var(--ink)' }}>
+        <div className="rounded-[10px] overflow-hidden mb-5 sm:mb-8"
+             style={{ height: 'clamp(190px, 26vw, 320px)', background: 'var(--bg-sunk)', border: '2.5px solid var(--ink)' }}>
           <img src={detail?.image || recipe.image} alt={recipe.title}
                className="w-full h-full object-cover" />
         </div>
       )}
 
       {/* Title + actions */}
-      <div className="mb-8">
-        <div className="flex items-start justify-between gap-4 mb-4">
-          <h1 className="text-4xl sm:text-5xl leading-[1.05]">
+      <div className="mb-7 sm:mb-8">
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <h1 className="flex-1 min-w-0 break-words text-[32px] sm:text-5xl leading-[1.08]">
             {recipe.title}
           </h1>
-          <div className="flex flex-wrap items-center justify-end gap-2.5 flex-shrink-0 mt-1">
+          <div className="flex items-center gap-2 flex-shrink-0 pt-0.5">
             {onSave && <SaveButton saved={isSaved} onClick={onSave} size="lg" />}
-            <Button variant="secondary" size="sm" onClick={handleShare} aria-label="Share recipe link">
-              {shareCopied
-                ? <><Check size={15} style={{ color: 'var(--fresh)' }} /> Link copied</>
-                : <><Share2 size={15} /> Share</>}
-            </Button>
+            <button
+              type="button"
+              onClick={handleShare}
+              title={shareCopied ? 'Link copied' : 'Share recipe'}
+              aria-label={shareCopied ? 'Link copied' : 'Share recipe link'}
+              className="flex items-center justify-center rounded-full border-2 transition-colors duration-100"
+              style={{
+                width: 44,
+                height: 44,
+                background: shareCopied ? 'var(--fresh-tint)' : '#fff',
+                borderColor: 'var(--ink)',
+                color: shareCopied ? 'var(--fresh)' : 'var(--ink)',
+              }}
+            >
+              {shareCopied ? <Check size={20} strokeWidth={2.25} /> : <Share2 size={19} strokeWidth={2} />}
+            </button>
+          </div>
+        </div>
+
+        {((onCook && detail) || onSchedule) && (
+          <div className="flex flex-wrap items-center gap-2.5 mb-4">
             {onCook && detail && (
-              <Button variant="primary" size="sm" onClick={() => setShowCookModal(true)}>
+              <Button variant="primary" size="sm" className="flex-1 sm:flex-none whitespace-nowrap" onClick={() => setShowCookModal(true)}>
                 <UtensilsCrossed size={15} /> I cooked this
               </Button>
             )}
             {onSchedule && (
-              <Button variant="secondary" size="sm" onClick={() => setShowScheduleModal(true)}>
+              <Button variant="secondary" size="sm" className="flex-1 sm:flex-none whitespace-nowrap" onClick={() => setShowScheduleModal(true)}>
                 <CalendarPlus size={15} /> Add to schedule
               </Button>
             )}
           </div>
-        </div>
+        )}
 
         {/* Meta row */}
         <div className="flex flex-wrap items-center gap-4 text-sm mb-4" style={{ color: 'var(--ink-muted)' }}>
