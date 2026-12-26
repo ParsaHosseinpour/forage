@@ -99,7 +99,7 @@ describe('SchedulePage redesigned planner', () => {
     findRecipes.mockResolvedValue({ recipes: [mockSavedRecipe], hasMore: false, nextOffset: 1 })
   })
 
-  it('shows real day numbers across all 7 mobile day tabs instead of repeating the month', () => {
+  it('shows real day numbers across all 7 mobile day tabs and renders one action per empty slot', () => {
     render(
       <MemoryRouter>
         <SchedulePage user={{ id: 'u1' }} />
@@ -111,6 +111,11 @@ describe('SchedulePage redesigned planner', () => {
       expect(within(dayStrip).getByText(num)).toBeInTheDocument()
     }
     expect(within(dayStrip).queryByText('Dec')).not.toBeInTheDocument()
+
+    // One single button per empty mobile slot (no duplicate "+ Add" + "+ Plan X" buttons).
+    for (const slot of ['breakfast', 'lunch', 'dinner', 'snack']) {
+      expect(screen.getAllByRole('button', { name: `Plan ${slot}` })).toHaveLength(1)
+    }
   })
 
   it('lets users plan a meal directly from an empty slot via PlanMealModal', async () => {
@@ -130,6 +135,44 @@ describe('SchedulePage redesigned planner', () => {
       expect(mockAddSlot.mock.calls[0][1]).toBe('dinner')
       expect(mockAddSlot.mock.calls[0][2]).toMatchObject({ id: 42, title: 'Sabzi Polo' })
     })
+  })
+
+  it('surfaces planned meals on another day with a quick-jump banner and mobile Week view toggle', () => {
+    const fridaySlot = {
+      id: 10,
+      user_id: 'u1',
+      week_start: '2026-12-21',
+      slot_day: 4,
+      slot_type: 'dinner',
+      recipe_id: 42,
+      recipe_json: mockSavedRecipe,
+    }
+    const g = emptyGrid()
+    g[4].dinner = [fridaySlot]
+    mockMealPlanState = {
+      ...mockMealPlanState,
+      slots: [fridaySlot],
+      grid: g,
+    }
+
+    render(
+      <MemoryRouter>
+        <SchedulePage user={{ id: 'u1' }} />
+      </MemoryRouter>
+    )
+
+    // Day strip exposes the exact meal count in the accessible label.
+    expect(screen.getByRole('tab', { name: /Friday 25, 1 meal planned/i })).toBeInTheDocument()
+
+    // Quick-jump pill appears on an open day when another day has meals.
+    const jumpBtn = screen.getByRole('button', { name: /1 meal planned on Fri 25/i })
+    fireEvent.click(jumpBtn)
+    expect(screen.getByRole('tab', { name: /Friday 25/i })).toHaveAttribute('aria-selected', 'true')
+
+    // Week view toggle shows the overview list.
+    fireEvent.click(screen.getByRole('button', { name: 'Week' }))
+    expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Sabzi Polo').length).toBeGreaterThan(0)
   })
 
   it('renders the saved plan read-only when offline and explains why mutations are blocked', () => {
