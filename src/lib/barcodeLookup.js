@@ -155,21 +155,53 @@ export function normalizeBarcodeProduct(product) {
   }
 }
 
+async function getDefaultAccessToken() {
+  try {
+    const { supabase } = await import('./supabase.js')
+    const { data } = await supabase.auth.getSession()
+    return data?.session?.access_token || ''
+  } catch {
+    return ''
+  }
+}
+
 /**
- * Look up a barcode via Forage's serverless `/api/barcode` proxy.
+ * Look up a barcode via Forage's authenticated `/api/barcode` proxy.
  */
-export async function lookupBarcode(raw, { fetchImpl = fetch } = {}) {
+export async function lookupBarcode(
+  raw,
+  { fetchImpl = fetch, accessToken, getAccessToken = getDefaultAccessToken } = {},
+) {
   const code = validateBarcode(raw)
   if (!code) {
     return { status: 'invalid', code: '', message: 'Enter an 8 to 14 digit barcode.' }
   }
 
+  const token = accessToken !== undefined ? accessToken : await getAccessToken()
+  if (!token) {
+    return {
+      status: 'unavailable',
+      code,
+      message: 'Please sign in again to look up barcodes.',
+    }
+  }
+
   try {
     const res = await fetchImpl(`/api/barcode?code=${encodeURIComponent(code)}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
     })
 
+    if (res.status === 401) {
+      return {
+        status: 'unavailable',
+        code,
+        message: 'Please sign in again to look up barcodes.',
+      }
+    }
     if (res.status === 404) {
       return { status: 'not_found', code }
     }

@@ -1,14 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBarcodeHandler } from './barcode.js'
+import { FOUND_TTL_MS, NOT_FOUND_TTL_MS } from './_lib/barcodeCache.js'
 import { createRateLimiter } from './_lib/rateLimit.js'
 
-function mockReq({ method = 'GET', query = {}, url = '/api/barcode', ip = '203.0.113.10' } = {}) {
-  return {
-    method,
-    query,
-    url,
-    headers: { 'x-forwarded-for': ip },
-  }
+const AUTH_OK = async () => ({ ok: true, user: { id: 'user-1' } })
+const AUTH_401 = async () => ({
+  ok: false,
+  status: 401,
+  error: 'unauthorized',
+  message: 'Missing or invalid token',
+})
+
+function mockReq({
+  method = 'GET',
+  query = {},
+  url = '/api/barcode',
+  ip = '203.0.113.10',
+  authorization = 'Bearer test-jwt',
+} = {}) {
+  const headers = { 'x-forwarded-for': ip }
+  if (authorization) headers.authorization = authorization
+  return { method, query, url, headers }
 }
 
 function mockRes() {
@@ -32,30 +44,175 @@ function mockRes() {
   return res
 }
 
+function createMockCache(initial = {}) {
+  const store = new Map(Object.entries(initial))
+  return {
+    store,
+    read: vi.fn(async (code) => store.get(code) ?? null),
+    writeFound: vi.fn(async (code, product, ttlMs) => {
+      store.set(code, {
+        code,
+        status: 'found',
+        ...product,
+        expires_at: new Date(Date.now() + ttlMs).toISOString(),
+      })
+    }),
+    writeNotFound: vi.fn(async (code, ttlMs) => {
+      store.set(code, {
+        code,
+        status: 'not_found',
+        product_name: null,
+        expires_at: new Date(Date.now() + ttlMs).toISOString(),
+      })
+    }),
+    touchHit: vi.fn(async () => {}),
+  }
+}
+
 describe('api/barcode', () => {
-  it('rejects non-GET methods with 405', async () => {
-    const handler = createBarcodeHandler({ fetchImpl: vi.fn() })
+  it('rejects non-GET methods with 405 and Vary: Authorization', async () => {
+    const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache: null, fetchImpl: vi.fn() })
     const res = mockRes()
     await handler(mockReq({ method: 'POST', query: { code: '3017620422003' } }), res)
     expect(res.statusCode).toBe(405)
     expect(res.headers.allow).toBe('GET')
+    expect(res.headers.vary).toBe('Authorization')
+    expect(res.headers['cache-control']).toBe('no-store')
+  })
+
+  it('rejects unauthenticated requests with 401 and WWW-Authenticate', async () => {
+    const fetchImpl = vi.fn()
+    const cache = createMockCache()
+    const authFailLimiter = createRateLimiter({ maxRequests: 2, windowMs: 60_000 })
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_401,
+      cache,
+      fetchImpl,
+      authFailLimiter,
+    })
+
+    for (let i = 0; i < 2; i++) {
+      const res = mockRes()
+      await handler(mockReq({ query: { code: '3017620422003' }, authorization: '' }), res)
+      expect(res.statusCode).toBe(401)
+      expect(res.headers['www-authenticate']).toBe('Bearer realm="Forage"')
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect(res.headers.vary).toBe('Authorization')
+      expect(res.body.message).toBe('Please sign in to look up barcodes.')
+    }
+
+    const blocked = mockRes()
+    await handler(mockReq({ query: { code: '3017620422003' }, authorization: '' }), blocked)
+    expect(blocked.statusCode).toBe(429)
+    expect(blocked.headers['retry-after']).toBeDefined()
+    expect(blocked.headers['cache-control']).toBe('no-store')
+    expect(cache.read).not.toHaveBeenCalled()
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it.each(['', 'abc', '1234567', '123456789012345', '30176204abc03'])(
     'rejects invalid barcode %j with 400',
     async (bad) => {
       const fetchImpl = vi.fn()
-      const handler = createBarcodeHandler({ fetchImpl })
+      const cache = createMockCache()
+      const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache, fetchImpl })
       const res = mockRes()
       await handler(mockReq({ query: { code: bad } }), res)
       expect(res.statusCode).toBe(400)
       expect(res.body.error).toBe('invalid_barcode')
       expect(res.headers['cache-control']).toBe('no-store')
+      expect(cache.read).not.toHaveBeenCalled()
       expect(fetchImpl).not.toHaveBeenCalled()
     },
   )
 
-  it('queries Open Food Facts v3 with custom User-Agent and caches hits', async () => {
+  it('serves fresh found cache hits without calling upstream or consuming upstream quota', async () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const cache = createMockCache({
+      '3017620422003': {
+        code: '3017620422003',
+        status: 'found',
+        product_name: 'Nutella',
+        product_name_en: 'Nutella',
+        quantity: '400 g',
+        brands: 'Ferrero',
+        categories_tags: ['en:spreads'],
+        expires_at: new Date(nowMs + 86_400_000).toISOString(),
+      },
+    })
+    const fetchImpl = vi.fn()
+    const upstreamLimiter = createRateLimiter({ maxRequests: 1, windowMs: 60_000 })
+    const consumeSpy = vi.spyOn(upstreamLimiter, 'consume')
+
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_OK,
+      cache,
+      fetchImpl,
+      upstreamLimiter,
+      now: () => nowMs,
+    })
+
+    const res = mockRes()
+    await handler(mockReq({ query: { code: '3017620422003' } }), res)
+
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['x-forage-cache']).toBe('hit')
+    expect(res.headers['cache-control']).toBe('private, max-age=3600')
+    expect(res.headers.vary).toBe('Authorization')
+    expect(res.body).toEqual({
+      found: true,
+      product: {
+        code: '3017620422003',
+        product_name: 'Nutella',
+        product_name_en: 'Nutella',
+        quantity: '400 g',
+        brands: 'Ferrero',
+        categories_tags: ['en:spreads'],
+      },
+    })
+    expect(cache.touchHit).toHaveBeenCalledWith('3017620422003')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(consumeSpy).not.toHaveBeenCalled()
+  })
+
+  it('serves fresh negative cache hits with 404 and X-Forage-Cache: negative-hit', async () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const cache = createMockCache({
+      '00000000': {
+        code: '00000000',
+        status: 'not_found',
+        product_name: null,
+        expires_at: new Date(nowMs + 86_400_000).toISOString(),
+      },
+    })
+    const fetchImpl = vi.fn()
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_OK,
+      cache,
+      fetchImpl,
+      now: () => nowMs,
+    })
+
+    const res = mockRes()
+    await handler(mockReq({ query: { code: '00000000' } }), res)
+
+    expect(res.statusCode).toBe(404)
+    expect(res.headers['x-forage-cache']).toBe('negative-hit')
+    expect(res.headers['cache-control']).toBe('private, max-age=300')
+    expect(res.body.found).toBe(false)
+    expect(cache.touchHit).toHaveBeenCalledWith('00000000')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('queries Open Food Facts v3 on miss, prioritizes English tags (max 25), and caches 30 days', async () => {
+    const cache = createMockCache()
+    const noisyTags = [
+      ...Array.from({ length: 24 }, (_, i) => `fr:tag-${i}`),
+      'en:spreads',
+      'en:sweet-spreads',
+      'en:spreads',
+      'de:duplicate-check',
+    ]
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -64,14 +221,16 @@ describe('api/barcode', () => {
         product: {
           code: '3017620422003',
           product_name: 'Nutella',
+          product_name_en: 'Nutella',
+          generic_name: 'Hazelnut spread',
           quantity: '400 g',
           brands: 'Ferrero',
-          categories_tags: ['en:spreads', 'en:sweet-spreads'],
+          categories_tags: noisyTags,
         },
       }),
     })
 
-    const handler = createBarcodeHandler({ fetchImpl })
+    const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache, fetchImpl })
     const res = mockRes()
     await handler(mockReq({ query: { code: '3017620422003' } }), res)
 
@@ -86,103 +245,211 @@ describe('api/barcode', () => {
       }),
     )
     expect(res.statusCode).toBe(200)
-    expect(res.headers['cache-control']).toContain('s-maxage=86400')
-    expect(res.body).toEqual({
-      found: true,
-      product: {
-        code: '3017620422003',
-        product_name: 'Nutella',
-        quantity: '400 g',
-        brands: 'Ferrero',
-        categories_tags: ['en:spreads', 'en:sweet-spreads'],
-      },
-    })
+    expect(res.headers['x-forage-cache']).toBe('miss')
+    expect(res.headers['cache-control']).toBe('private, max-age=3600')
+    expect(res.body.found).toBe(true)
+    expect(res.body.product.categories_tags).toHaveLength(25)
+    expect(res.body.product.categories_tags.slice(0, 2)).toEqual(['en:spreads', 'en:sweet-spreads'])
+    expect(cache.writeFound).toHaveBeenCalledWith('3017620422003', res.body.product, FOUND_TTL_MS)
   })
 
-  it('passes through product_name_en and generic_name when available', async () => {
+  it('negative-caches 404 and blank-name responses for 7 days', async () => {
+    for (const [code, impl] of [
+      ['00000000', vi.fn().mockResolvedValue({ ok: false, status: 404 })],
+      [
+        '12345678',
+        vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'success', product: { code: '12345678', product_name: '   ' } }),
+        }),
+      ],
+    ]) {
+      const cache = createMockCache()
+      const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache, fetchImpl: impl })
+      const res = mockRes()
+      await handler(mockReq({ url: `/api/barcode?code=${code}` }), res)
+
+      expect(res.statusCode).toBe(404)
+      expect(res.body.found).toBe(false)
+      expect(res.headers['x-forage-cache']).toBe('miss')
+      expect(res.headers['cache-control']).toBe('private, max-age=300')
+      expect(cache.writeNotFound).toHaveBeenCalledWith(code, NOT_FOUND_TTL_MS)
+    }
+  })
+
+  it('serves stale found product on upstream 503, 429, network error, or upstream rate limit full', async () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const expiredRow = {
+      code: '3017620422003',
+      status: 'found',
+      product_name: 'Nutella',
+      quantity: '400 g',
+      brands: 'Ferrero',
+      categories_tags: ['en:spreads'],
+      expires_at: new Date(nowMs - 1_000).toISOString(),
+    }
+
+    const cases = [
+      {
+        fetchImpl: vi.fn().mockResolvedValue({ ok: false, status: 503 }),
+        upstreamLimiter: createRateLimiter({ maxRequests: 15, windowMs: 60_000 }),
+      },
+      {
+        fetchImpl: vi.fn().mockResolvedValue({ ok: false, status: 429 }),
+        upstreamLimiter: createRateLimiter({ maxRequests: 15, windowMs: 60_000 }),
+      },
+      {
+        fetchImpl: vi.fn().mockRejectedValue(new Error('network down')),
+        upstreamLimiter: createRateLimiter({ maxRequests: 15, windowMs: 60_000 }),
+      },
+      {
+        fetchImpl: vi.fn(),
+        upstreamLimiter: { consume: () => ({ allowed: false, retryAfterSec: 12 }) },
+      },
+    ]
+
+    for (const { fetchImpl, upstreamLimiter } of cases) {
+      const cache = createMockCache({ '3017620422003': expiredRow })
+      const handler = createBarcodeHandler({
+        authenticate: AUTH_OK,
+        cache,
+        fetchImpl,
+        upstreamLimiter,
+        now: () => nowMs,
+      })
+
+      const res = mockRes()
+      await handler(mockReq({ query: { code: '3017620422003' } }), res)
+
+      expect(res.statusCode).toBe(200)
+      expect(res.headers['x-forage-cache']).toBe('stale')
+      expect(res.headers['cache-control']).toBe('private, max-age=300')
+      expect(res.body).toEqual({
+        found: true,
+        product: {
+          code: '3017620422003',
+          product_name: 'Nutella',
+          quantity: '400 g',
+          brands: 'Ferrero',
+          categories_tags: ['en:spreads'],
+        },
+      })
+      expect(cache.writeNotFound).not.toHaveBeenCalled()
+      expect(cache.writeFound).not.toHaveBeenCalled()
+    }
+  })
+
+  it('returns 503 with no-store on upstream failure when no stale row exists', async () => {
+    const cache = createMockCache()
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 503 })
+    const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache, fetchImpl })
+
+    const res = mockRes()
+    await handler(mockReq({ query: { code: '3017620422003' } }), res)
+
+    expect(res.statusCode).toBe(503)
+    expect(res.body.error).toBe('upstream_unavailable')
+    expect(res.headers['x-forage-cache']).toBe('miss')
+    expect(res.headers['cache-control']).toBe('no-store')
+  })
+
+  it('bypasses cache gracefully when service role key is unset (cache: null)', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
       json: async () => ({
         status: 'success',
-        product: {
-          code: '0058800123456',
-          product_name: 'Orange',
-          product_name_en: 'Orange juice',
-          generic_name: '100% orange juice',
-          quantity: '1 L',
-          brands: 'Oasis',
-          categories_tags: ['en:orange-juices'],
-        },
+        product: { code: '0058800123456', product_name: 'Orange', product_name_en: 'Orange juice', quantity: '1 L' },
       }),
     })
-    const handler = createBarcodeHandler({ fetchImpl })
+    const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache: null, fetchImpl })
+
     const res = mockRes()
     await handler(mockReq({ query: { code: '0058800123456' } }), res)
+
     expect(res.statusCode).toBe(200)
-    expect(res.body.product).toEqual({
-      code: '0058800123456',
-      product_name: 'Orange',
-      product_name_en: 'Orange juice',
-      generic_name: '100% orange juice',
-      quantity: '1 L',
-      brands: 'Oasis',
-      categories_tags: ['en:orange-juices'],
+    expect(res.headers['x-forage-cache']).toBe('bypass')
+    expect(res.headers['cache-control']).toBe('private, max-age=3600')
+    expect(res.body.product.product_name_en).toBe('Orange juice')
+  })
+
+  it('enforces two-tier rate limits: upstream 15/min on misses while cached hits still succeed', async () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const cache = createMockCache({
+      '3017620422003': {
+        code: '3017620422003',
+        status: 'found',
+        product_name: 'Nutella',
+        quantity: '400 g',
+        brands: 'Ferrero',
+        categories_tags: ['en:spreads'],
+        expires_at: new Date(nowMs + 86_400_000).toISOString(),
+      },
     })
-  })
-
-  it('returns 404 with edge cache when upstream reports missing product', async () => {
+    const userLimiter = createRateLimiter({ maxRequests: 60, windowMs: 60_000 })
+    const upstreamLimiter = createRateLimiter({ maxRequests: 15, windowMs: 60_000 })
     const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 404 })
-    const handler = createBarcodeHandler({ fetchImpl })
-    const res = mockRes()
-    await handler(mockReq({ url: '/api/barcode?code=00000000' }), res)
-    expect(res.statusCode).toBe(404)
-    expect(res.body.found).toBe(false)
-    expect(res.headers['cache-control']).toContain('s-maxage=3600')
-  })
 
-  it('returns 404 when upstream returns status failure or blank product_name', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ status: 'success', product: { code: '12345678', product_name: '   ' } }),
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_OK,
+      cache,
+      fetchImpl,
+      userLimiter,
+      upstreamLimiter,
+      now: () => nowMs,
     })
-    const handler = createBarcodeHandler({ fetchImpl })
-    const res = mockRes()
-    await handler(mockReq({ query: { code: '12345678' } }), res)
-    expect(res.statusCode).toBe(404)
-  })
-
-  it('returns 503 with no-store on upstream 503, 429, or network error', async () => {
-    for (const impl of [
-      vi.fn().mockResolvedValue({ ok: false, status: 503 }),
-      vi.fn().mockResolvedValue({ ok: false, status: 429 }),
-      vi.fn().mockRejectedValue(new Error('network down')),
-    ]) {
-      const handler = createBarcodeHandler({ fetchImpl: impl })
-      const res = mockRes()
-      await handler(mockReq({ query: { code: '3017620422003' } }), res)
-      expect(res.statusCode).toBe(503)
-      expect(res.body.error).toBe('upstream_unavailable')
-      expect(res.headers['cache-control']).toBe('no-store')
-    }
-  })
-
-  it('enforces 15 req/min/IP rate limiting with 429 and Retry-After', async () => {
-    const limiter = createRateLimiter({ maxRequests: 15, windowMs: 60_000 })
-    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 404 })
-    const handler = createBarcodeHandler({ fetchImpl, limiter })
 
     for (let i = 0; i < 15; i++) {
+      const code = String(10000000 + i)
       const r = mockRes()
-      await handler(mockReq({ query: { code: '12345678' }, ip: '198.51.100.4' }), r)
+      await handler(mockReq({ query: { code } }), r)
       expect(r.statusCode).toBe(404)
     }
 
+    const blockedMiss = mockRes()
+    await handler(mockReq({ query: { code: '99999999' } }), blockedMiss)
+    expect(blockedMiss.statusCode).toBe(429)
+    expect(blockedMiss.headers['retry-after']).toBeDefined()
+    expect(blockedMiss.headers['x-forage-cache']).toBe('miss')
+    expect(fetchImpl).toHaveBeenCalledTimes(15)
+
+    // Cached lookup still succeeds because upstream budget is miss-only.
+    const cachedHit = mockRes()
+    await handler(mockReq({ query: { code: '3017620422003' } }), cachedHit)
+    expect(cachedHit.statusCode).toBe(200)
+    expect(cachedHit.headers['x-forage-cache']).toBe('hit')
+  })
+
+  it('enforces per-user rate limit (60/min) even on cache hits', async () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const cache = createMockCache({
+      '3017620422003': {
+        code: '3017620422003',
+        status: 'found',
+        product_name: 'Nutella',
+        expires_at: new Date(nowMs + 86_400_000).toISOString(),
+      },
+    })
+    const userLimiter = createRateLimiter({ maxRequests: 60, windowMs: 60_000 })
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_OK,
+      cache,
+      fetchImpl: vi.fn(),
+      userLimiter,
+      now: () => nowMs,
+    })
+
+    for (let i = 0; i < 60; i++) {
+      const r = mockRes()
+      await handler(mockReq({ query: { code: '3017620422003' } }), r)
+      expect(r.statusCode).toBe(200)
+    }
+
     const blocked = mockRes()
-    await handler(mockReq({ query: { code: '12345678' }, ip: '198.51.100.4' }), blocked)
+    await handler(mockReq({ query: { code: '3017620422003' } }), blocked)
     expect(blocked.statusCode).toBe(429)
     expect(blocked.headers['retry-after']).toBeDefined()
-    expect(fetchImpl).toHaveBeenCalledTimes(15)
+    expect(blocked.headers['cache-control']).toBe('no-store')
   })
 })

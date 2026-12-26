@@ -103,6 +103,17 @@ export default function PrivacyPage({ user = null }) {
           </ul>
         </Section>
 
+        <Section title="Barcode scanning (optional)">
+          <p>
+            When you use <strong>Scan</strong> on the Fridge page, barcode decoding happens entirely on your device:
+          </p>
+          <ul className="list-disc pl-5 space-y-1.5">
+            <li><strong>Photos stay on your device:</strong> the picture you take or pick is decoded locally in your browser using a self-hosted scanner module (<code>zxing-wasm</code>) and is never uploaded to Forage or Open Food Facts.</li>
+            <li><strong>Product lookup:</strong> only the numeric EAN or UPC barcode digits are sent to Forage’s authenticated <code>/api/barcode</code> endpoint to check product details via Open Food Facts (ODbL).</li>
+            <li><strong>Shared product cache:</strong> non-personal product catalog details (name, size, brand, category tags) may be cached in Forage’s shared database so repeat scans are faster and stay within Open Food Facts’ rate limits. No user ID, photo, or IP address is stored in that cache.</li>
+          </ul>
+        </Section>
+
         <Section title="Cookies and browser storage">
           <p>
             Forage does not set advertising, marketing, or analytics cookies. Instead, it uses your browser’s
@@ -130,6 +141,7 @@ export default function PrivacyPage({ user = null }) {
             <li><strong>Google Sign-In</strong> (optional, only if you choose “Continue with Google”), which shares your Google account email and basic profile info with Supabase Auth to sign you in.</li>
             <li><strong>Cloudflare Turnstile</strong> (on the sign-in, sign-up, and password-reset page when enabled) to prevent automated bot abuse without image puzzles.</li>
             <li><strong>Vercel</strong> for web hosting, basic server/request logs, and cookieless <strong>Web Analytics &amp; Speed Insights</strong> (aggregate pageviews, referrers, device type, and load-speed metrics without cookies or cross-site tracking).</li>
+            <li><strong>Open Food Facts</strong> (only when you scan or type a barcode on the Fridge page), which receives only the barcode digits from Forage’s server to return public product catalog info (licensed under ODbL).</li>
             <li><strong>Google Fonts</strong> (only if enabled in Cookie settings), which receives your IP address when fonts are requested.</li>
             <li><strong>External image hosts</strong> (<code>www.themealdb.com</code> and <code>img.sndimg.com</code>) when a recipe displays a photo from its original dataset source.</li>
             <li><strong>Grocery search links</strong> (Instacart and Amazon), which only open when you click them. Forage does not load those retailers’ scripts or run their trackers.</li>

@@ -145,10 +145,19 @@ describe('barcodeLookup', () => {
     expect(mapCategoryFromTags(['en:fresh-fruits'], 'Honeycrisp Apples')).toBe('produce')
   })
 
-  it('handles lookupBarcode found, not_found, rate_limited, unavailable, and invalid states', async () => {
+  it('handles lookupBarcode found, not_found, rate_limited, unavailable, 401, missing token, and invalid states', async () => {
     const mockFetch = vi.fn()
 
-    expect(await lookupBarcode('123', { fetchImpl: mockFetch })).toMatchObject({ status: 'invalid' })
+    expect(await lookupBarcode('123', { fetchImpl: mockFetch, accessToken: 'test-jwt' })).toMatchObject({ status: 'invalid' })
+    expect(mockFetch).not.toHaveBeenCalled()
+
+    expect(
+      await lookupBarcode('3017620422003', { fetchImpl: mockFetch, getAccessToken: async () => '' }),
+    ).toEqual({
+      status: 'unavailable',
+      code: '3017620422003',
+      message: 'Please sign in again to look up barcodes.',
+    })
     expect(mockFetch).not.toHaveBeenCalled()
 
     mockFetch.mockResolvedValueOnce({
@@ -159,21 +168,38 @@ describe('barcodeLookup', () => {
         product: { code: '3017620422003', product_name: 'Nutella', quantity: '400 g', categories_tags: ['en:spreads'] },
       }),
     })
-    const hit = await lookupBarcode('3017620422003', { fetchImpl: mockFetch })
+    const hit = await lookupBarcode('3017620422003', { fetchImpl: mockFetch, accessToken: 'test-jwt' })
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/barcode?code=3017620422003',
+      expect.objectContaining({
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer test-jwt',
+        },
+      }),
+    )
     expect(hit.status).toBe('found')
     expect(hit.draft.name).toBe('Nutella')
     expect(hit.draft.category).toBe('pantry')
 
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 401 })
+    expect(await lookupBarcode('3017620422003', { fetchImpl: mockFetch, accessToken: 'expired-jwt' })).toEqual({
+      status: 'unavailable',
+      code: '3017620422003',
+      message: 'Please sign in again to look up barcodes.',
+    })
+
     mockFetch.mockResolvedValueOnce({ ok: false, status: 404 })
-    expect(await lookupBarcode('00000000', { fetchImpl: mockFetch })).toEqual({ status: 'not_found', code: '00000000' })
+    expect(await lookupBarcode('00000000', { fetchImpl: mockFetch, accessToken: 'test-jwt' })).toEqual({ status: 'not_found', code: '00000000' })
 
     mockFetch.mockResolvedValueOnce({ ok: false, status: 429 })
-    expect((await lookupBarcode('3017620422003', { fetchImpl: mockFetch })).status).toBe('rate_limited')
+    expect((await lookupBarcode('3017620422003', { fetchImpl: mockFetch, accessToken: 'test-jwt' })).status).toBe('rate_limited')
 
     mockFetch.mockResolvedValueOnce({ ok: false, status: 503 })
-    expect((await lookupBarcode('3017620422003', { fetchImpl: mockFetch })).status).toBe('unavailable')
+    expect((await lookupBarcode('3017620422003', { fetchImpl: mockFetch, accessToken: 'test-jwt' })).status).toBe('unavailable')
 
     mockFetch.mockRejectedValueOnce(new Error('offline'))
-    expect((await lookupBarcode('3017620422003', { fetchImpl: mockFetch })).status).toBe('unavailable')
+    expect((await lookupBarcode('3017620422003', { fetchImpl: mockFetch, accessToken: 'test-jwt' })).status).toBe('unavailable')
   })
 })
