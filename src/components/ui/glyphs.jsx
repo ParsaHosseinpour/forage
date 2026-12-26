@@ -1,5 +1,5 @@
 import {
-  Sunrise, Sun, Moon, Apple, Laugh, ThumbsUp, Meh, Flame, Hourglass,
+  Laugh, ThumbsUp, Meh, Flame, Hourglass,
 } from 'lucide-react'
 
 import Produce from './Produce'
@@ -33,11 +33,31 @@ export function IconTile({ art, Icon, tone = 'brand', size = 26 }) {
   )
 }
 
-const SLOT_ICONS = { breakfast: Sunrise, lunch: Sun, dinner: Moon, snack: Apple }
+// Hand-drawn style food icons sourced from OpenMoji (CC BY-SA 4.0) with
+// outlines matched to Forage's warm rind ink (#2B2118), hosted locally for
+// instant offline PWA support.
+const SLOT_ICON_SRC = {
+  breakfast: '/icons/slots/breakfast.svg',
+  lunch: '/icons/slots/lunch.svg',
+  dinner: '/icons/slots/dinner.svg',
+  snack: '/icons/slots/snack.svg',
+}
 
-export function SlotIcon({ slot, size = 14, ...props }) {
-  const Icon = SLOT_ICONS[slot] ?? Apple
-  return <Icon size={size} strokeWidth={1.75} {...props} />
+export function SlotIcon({ slot, size = 18, className = '', style, ...props }) {
+  const src = SLOT_ICON_SRC[slot] ?? SLOT_ICON_SRC.snack
+  return (
+    <img
+      src={src}
+      alt=""
+      aria-hidden="true"
+      width={size}
+      height={size}
+      draggable={false}
+      className={`shrink-0 select-none pointer-events-none object-contain ${className}`}
+      style={{ width: size, height: size, ...style }}
+      {...props}
+    />
+  )
 }
 
 const MOOD_ICONS = { 5: Laugh, 4: ThumbsUp, 3: Meh, 2: Flame, 1: Hourglass }

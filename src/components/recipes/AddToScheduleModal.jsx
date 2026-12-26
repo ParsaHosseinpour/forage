@@ -131,7 +131,7 @@ export default function AddToScheduleModal({ recipe, onClose, onAdd }) {
                       fontWeight:  selected ? 700 : 600,
                     }}
                   >
-                    <SlotIcon slot={slot} size={15} /> {slot}
+                    <SlotIcon slot={slot} size={20} /> {slot}
                   </button>
                 )
               })}

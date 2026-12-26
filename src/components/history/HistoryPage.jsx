@@ -79,7 +79,7 @@ function MealTypePicker({ value, onChange }) {
             fontWeight:  value === key ? 700              : 500,
           }}
         >
-          <SlotIcon slot={key} size={13} /> {key}
+          <SlotIcon slot={key} size={17} /> {key}
         </button>
       ))}
     </div>

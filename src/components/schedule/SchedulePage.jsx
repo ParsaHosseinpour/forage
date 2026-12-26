@@ -128,7 +128,7 @@ function MealRow({ slot, showSlotLabel = false, onOpenRecipe, onCookNow, onRemov
             style={{ background: cfg.bg, color: cfg.text }}
             aria-hidden="true"
           >
-            <SlotIcon slot={slot.slot_type} size={20} />
+            <SlotIcon slot={slot.slot_type} size={30} />
           </div>
         )}
         <div className="flex-1 min-w-0">
@@ -332,7 +332,7 @@ function DayColumn({ dayIdx, weekStart, todayIdx, grid, onOpenRecipe, onAddSlot,
                   className="flex items-center gap-1 text-[11px] font-bold"
                   style={{ color: items.length ? cfg.text : 'var(--ink-muted)' }}
                 >
-                  <SlotIcon slot={slotType} size={11} /> {cfg.label}
+                  <SlotIcon slot={slotType} size={16} /> {cfg.label}
                 </p>
                 {items.length > 0 && (
                   <button
@@ -411,7 +411,7 @@ function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, 
                 style={{ background: cfg.bg, color: cfg.text }}
                 aria-hidden="true"
               >
-                <SlotIcon slot={slotType} size={18} />
+                <SlotIcon slot={slotType} size={26} />
               </span>
               <span className="flex-1 min-w-0">
                 <span className="block text-[15px] font-bold leading-snug" style={{ color: 'var(--ink)' }}>
@@ -443,7 +443,7 @@ function MobileDayView({ selectedDay, grid, onOpenRecipe, onAddSlot, onCookNow, 
               className="flex items-center gap-2 px-4 py-2.5 border-b"
               style={{ background: cfg.bg, borderColor: 'var(--border)' }}
             >
-              <SlotIcon slot={slotType} size={16} style={{ color: cfg.text }} />
+              <SlotIcon slot={slotType} size={22} />
               <p className="text-sm font-bold" style={{ color: cfg.text }}>{cfg.label}</p>
               <span
                 className="text-[11px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
