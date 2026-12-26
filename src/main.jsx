@@ -12,7 +12,9 @@ import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 import { initConsent } from './lib/consent'
 import { CookieConsentProvider } from './components/ui/CookieConsent.jsx'
+import { installChunkRecovery } from './lib/chunkRecovery'
 
+installChunkRecovery()
 initConsent()
 
 createRoot(document.getElementById('root')).render(
@@ -33,3 +35,5 @@ createRoot(document.getElementById('root')).render(
     )}
   </StrictMode>,
 )
+
+window.__FORAGE_BOOTED__ = true

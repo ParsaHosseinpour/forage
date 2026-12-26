@@ -103,6 +103,7 @@ export default defineConfig({
           /^\/robots\.txt$/,
           /^\/google266b18e530018546\.html$/,
           /^\/wasm\//,
+          /^\/assets\//,
           /^\/_vercel\//,
           /^\/api\//,
           /^\/\.well-known\//,

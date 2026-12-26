@@ -5,7 +5,7 @@
   "rewrites": [
     { "source": "/.well-known/oauth-protected-resource", "destination": "/api/oauth-protected-resource" },
     { "source": "/.well-known/oauth-protected-resource/api/mcp", "destination": "/api/oauth-protected-resource" },
-    { "source": "/((?!api/|\\.well-known/|llms\\.txt$|robots\\.txt$|sitemap\\.xml$).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|\\.well-known/|assets/|llms\\.txt$|robots\\.txt$|sitemap\\.xml$).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
