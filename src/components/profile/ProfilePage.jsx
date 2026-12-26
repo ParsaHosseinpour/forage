@@ -1,6 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { LogOut, TriangleAlert, MessageSquare, Copy, Check, Sparkles } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cookie,
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  LogOut,
+  MessageSquare,
+  Shield,
+  Sparkles,
+  Store,
+  TriangleAlert,
+} from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import { useToast } from '../ui/toastContext'
@@ -21,24 +36,56 @@ const MCP_EXAMPLE_PROMPTS = [
   'What can I cook in under 30 minutes using what’s expiring soon in my Forage fridge?',
 ]
 
-function Section({ title, description, children, tone = 'default' }) {
+const FEEDBACK_URL = 'https://github.com/ParsaHosseinpour/forage/issues/new?title=Feedback%3A%20'
+
+function Group({ id, title, tone = 'default', children }) {
+  const headingId = `${id}-heading`
   const danger = tone === 'danger'
   return (
-    <section
-      className="rounded-[14px] border p-6"
+    <section aria-labelledby={headingId}>
+      <h2
+        id={headingId}
+        className="font-sans text-[11px] font-bold uppercase tracking-[0.09em] px-1 mb-2.5"
+        style={{ color: danger ? 'var(--danger)' : 'var(--ink-muted)', fontFamily: 'var(--font-body)' }}
+      >
+        {title}
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+function Card({ tone = 'default', className = '', children }) {
+  const danger = tone === 'danger'
+  return (
+    <div
+      className={`rounded-[16px] border overflow-hidden ${className}`}
       style={{
-        background:  'var(--surface)',
+        background: 'var(--surface)',
         borderColor: danger ? 'var(--danger-soft)' : 'var(--border)',
       }}
     >
-      <h2 className="text-xl mb-1" style={danger ? { color: 'var(--danger)' } : undefined}>
-        {title}
-      </h2>
-      {description && (
-        <p className="text-[15px] mb-5" style={{ color: 'var(--ink-muted)' }}>{description}</p>
-      )}
       {children}
-    </section>
+    </div>
+  )
+}
+
+function IconBadge({ icon: Icon, tone = 'neutral' }) {
+  const palette = {
+    neutral: { bg: 'var(--bg-sunk)', color: 'var(--ink)' },
+    brand: { bg: 'var(--brand-tint)', color: 'var(--brand)' },
+    saffron: { bg: 'var(--saffron-tint)', color: 'var(--saffron-ink)' },
+    danger: { bg: 'var(--danger-tint)', color: 'var(--danger)' },
+  }[tone]
+
+  return (
+    <span
+      className="shrink-0 grid place-items-center w-9 h-9 rounded-[10px]"
+      style={{ background: palette.bg, color: palette.color }}
+      aria-hidden="true"
+    >
+      <Icon size={18} strokeWidth={1.85} />
+    </span>
   )
 }
 
@@ -48,12 +95,12 @@ function Choice({ active, onClick, children }) {
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className="px-3.5 py-1.5 rounded-[8px] text-sm border transition-colors duration-150 whitespace-nowrap"
+      className="px-3.5 py-2 rounded-[9px] text-sm border cursor-pointer transition-colors duration-150 whitespace-nowrap"
       style={{
-        background:  active ? 'var(--brand)' : 'var(--surface)',
-        color:       active ? 'white'        : 'var(--ink)',
+        background: active ? 'var(--brand)' : 'var(--surface)',
+        color: active ? '#fff' : 'var(--ink)',
         borderColor: active ? 'var(--brand)' : 'var(--border)',
-        fontWeight:  active ? 600            : 500,
+        fontWeight: active ? 600 : 500,
       }}
     >
       {children}
@@ -68,14 +115,29 @@ function Message({ kind, children }) {
       role={ok ? 'status' : 'alert'}
       className="text-sm rounded-[10px] px-4 py-3"
       style={{
-        color:      ok ? 'var(--fresh)'       : 'var(--danger)',
-        background: ok ? 'var(--fresh-tint)'  : 'var(--danger-tint)',
+        color: ok ? 'var(--fresh)' : 'var(--danger)',
+        background: ok ? 'var(--fresh-tint)' : 'var(--danger-tint)',
       }}
     >
       {children}
     </p>
   )
 }
+
+function getAuthProviders(user) {
+  const set = new Set()
+  if (Array.isArray(user?.app_metadata?.providers)) {
+    user.app_metadata.providers.forEach((p) => { if (p) set.add(p) })
+  }
+  if (user?.app_metadata?.provider) set.add(user.app_metadata.provider)
+  if (Array.isArray(user?.identities)) {
+    user.identities.forEach((i) => { if (i?.provider) set.add(i.provider) })
+  }
+  return set
+}
+
+const rowClass =
+  'w-full flex items-center gap-3.5 px-5 py-3.5 text-left transition-colors duration-150 hover:bg-[var(--bg)] cursor-pointer'
 
 export default function ProfilePage({ user }) {
   const install = useInstallPrompt()
@@ -84,55 +146,78 @@ export default function ProfilePage({ user }) {
   const [storeRegion, setStoreRegion] = useStoreRegion()
   const saved = getPrefs(user)
 
+  const displayName = shownName(user)
+  const avatarInitial = (displayName || user?.email || 'F').trim().charAt(0).toUpperCase()
+  const providers = getAuthProviders(user)
+  const isGoogleOnly = providers.has('google') && !providers.has('email')
+
+  // IDs for aria-describedby / aria-controls
+  const mcpPanelId = useId()
+  const pwPanelId = useId()
+  const feedbackDescId = useId()
+  const cookiesDescId = useId()
+  const privacyDescId = useId()
+  const signOutDescId = useId()
+
   // ── Profile + recipe defaults ──────────────────────────────────────────
-  const [name, setName]         = useState(saved.displayName)
+  const [name, setName] = useState(saved.displayName)
   const [servings, setServings] = useState(saved.defaultServings)
-  const [diet, setDiet]         = useState(saved.defaultDiet)
+  const [diet, setDiet] = useState(saved.defaultDiet)
   const [savingPrefs, setSavingPrefs] = useState(false)
-  const [prefsError, setPrefsError]   = useState('')
+  const [prefsError, setPrefsError] = useState('')
 
   const prefsDirty =
     name.trim() !== saved.displayName ||
     servings !== saved.defaultServings ||
     diet !== saved.defaultDiet
 
+  function handleDiscardPrefs() {
+    setName(saved.displayName)
+    setServings(saved.defaultServings)
+    setDiet(saved.defaultDiet)
+    setPrefsError('')
+  }
+
   async function handleSavePrefs(e) {
     e.preventDefault()
     setSavingPrefs(true)
     setPrefsError('')
     const { error } = await updateUserMeta({
-      display_name:     name.trim(),
+      display_name: name.trim(),
       default_servings: servings,
-      default_diet:     diet,
+      default_diet: diet,
     })
     setSavingPrefs(false)
     if (error) { setPrefsError(error.message); return }
     toast({ type: 'success', message: 'Preferences saved.', duration: 3000 })
   }
 
-  // ── Password ───────────────────────────────────────────────────────────
-  const [pw, setPw]           = useState('')
-  const [pw2, setPw2]         = useState('')
+  // ── Password (collapsible) ─────────────────────────────────────────────
+  const [pwOpen, setPwOpen] = useState(false)
+  const [pw, setPw] = useState('')
+  const [pw2, setPw2] = useState('')
   const [pwLoading, setPwLoading] = useState(false)
   const [pwError, setPwError] = useState('')
 
   async function handleChangePassword(e) {
     e.preventDefault()
     setPwError('')
-    if (pw.length < 6)  { setPwError('Use at least 6 characters.'); return }
-    if (pw !== pw2)     { setPwError('The two passwords do not match.'); return }
+    if (pw.length < 6) { setPwError('Use at least 6 characters.'); return }
+    if (pw !== pw2) { setPwError('The two passwords do not match.'); return }
     setPwLoading(true)
     const { error } = await updatePassword(pw)
     setPwLoading(false)
     if (error) { setPwError(error.message); return }
-    setPw(''); setPw2('')
+    setPw('')
+    setPw2('')
+    setPwOpen(false)
     toast({ type: 'success', message: 'Password updated.', duration: 3000 })
   }
 
   // ── Delete account ─────────────────────────────────────────────────────
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const [typed, setTyped]             = useState('')
-  const [deleting, setDeleting]       = useState(false)
+  const [typed, setTyped] = useState('')
+  const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
 
   const emailMatches = typed.trim().toLowerCase() === (user.email ?? '').toLowerCase()
@@ -155,306 +240,572 @@ export default function ProfilePage({ user }) {
     // the sign-in screen, so there is nothing more to do here.
   }
 
-  // ── MCP endpoint copy ──────────────────────────────────────────────────
-  const [mcpCopied, setMcpCopied] = useState(false)
-  const mcpTimerRef = useRef(null)
+  // ── MCP endpoint & prompt copy ─────────────────────────────────────────
+  const [mcpDetailsOpen, setMcpDetailsOpen] = useState(false)
+  const [copiedKey, setCopiedKey] = useState('')
+  const copyTimerRef = useRef(null)
 
   useEffect(() => () => {
-    if (mcpTimerRef.current) clearTimeout(mcpTimerRef.current)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
   }, [])
 
-  async function handleCopyMcpUrl() {
-    const ok = await copyToClipboard(MCP_ENDPOINT)
+  async function handleCopy(key, value) {
+    const ok = await copyToClipboard(value)
     if (!ok) {
-      toast({ type: 'error', message: 'Could not copy URL. Please select and copy it manually.', duration: 3500 })
+      toast({ type: 'error', message: 'Could not copy. Please select and copy it manually.', duration: 3500 })
       return
     }
-    setMcpCopied(true)
-    if (mcpTimerRef.current) clearTimeout(mcpTimerRef.current)
-    mcpTimerRef.current = setTimeout(() => setMcpCopied(false), 2000)
+    setCopiedKey(key)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedKey(''), 2000)
   }
 
+  function handleRegionChange(regionCode) {
+    if (regionCode === storeRegion) return
+    setStoreRegion(regionCode)
+    const label = REGIONS[regionCode]?.label ?? regionCode
+    toast({ type: 'success', message: `Shopping links set to ${label}.`, duration: 2500 })
+  }
+
+  const showInstallBanner = install.state === 'available' || (install.isIos && install.state !== 'installed')
+
   return (
-    <div className="max-w-2xl mx-auto px-5 pt-8 pb-16">
+    <div className="max-w-2xl mx-auto px-4 sm:px-5 pt-6 sm:pt-8 pb-16">
       <PageHeader
         width="max-w-2xl"
         title="Profile"
         art="Onion"
-        subtitle={`Signed in as ${shownName(user)}, ${user.email}`}
+        subtitle="Your kitchen defaults, connected apps, and account."
       />
 
-      <div className="space-y-6">
-
-        {/* Install */}
-        {(install.state !== 'none' || install.isIos) && (
-          <Section
-            title="Install Forage"
-            description={
-              install.state === 'installed'
-                ? 'Forage is installed on this device.'
-                : install.state === 'available'
-                  ? 'Add Forage to your home screen or desktop. It opens in its own window, even with a weak connection.'
-                  : 'On iPhone or iPad: tap the Share button in Safari, then choose Add to Home Screen.'
-            }
-          >
-            {install.state === 'available' && <Button onClick={install.install}>Install Forage</Button>}
-          </Section>
-        )}
-
-        {/* Preferences */}
-        <Section
-          title="Preferences"
-          description="Your name and what Forage starts with when you look for recipes."
-        >
-          <form onSubmit={handleSavePrefs} className="space-y-5">
-            <div>
-              <Label htmlFor="display-name">Display name</Label>
-              <Input
-                id="display-name"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder="What should we call you?"
-                maxLength={40}
-                autoComplete="nickname"
-              />
-            </div>
-
-            <div>
-              <p className="text-sm font-semibold mb-2">Default servings</p>
-              <div className="flex flex-wrap gap-2">
-                {SERVING_CHOICES.map(c => (
-                  <Choice key={String(c.value)} active={servings === c.value} onClick={() => setServings(c.value)}>
-                    {c.label}
-                  </Choice>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="text-sm font-semibold mb-2">Default diet</p>
-              <div className="flex flex-wrap gap-2">
-                {DIETS.map(d => (
-                  <Choice key={d.value} active={diet === d.value} onClick={() => setDiet(d.value)}>
-                    {d.value === '' ? 'No default' : d.label}
-                  </Choice>
-                ))}
-              </div>
-            </div>
-
-            {prefsError && <Message kind="error">{prefsError}</Message>}
-
-            <Button type="submit" loading={savingPrefs} disabled={!prefsDirty}>
-              Save preferences
-            </Button>
-          </form>
-        </Section>
-
-        {/* Shopping store region */}
-        <Section
-          title="Shopping links"
-          description="Choose which regional store domain Instacart and Amazon links open in this browser."
-        >
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Store region">
-            {Object.values(REGIONS).map((r) => (
-              <Choice
-                key={r.code}
-                active={storeRegion === r.code}
-                onClick={() => setStoreRegion(r.code)}
+      <div className="space-y-7">
+        {/* Account identity anchor + actionable install banner */}
+        <div className="space-y-3">
+          <Card className="px-5 py-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className="shrink-0 grid place-items-center w-12 h-12 rounded-full text-xl select-none"
+                style={{
+                  fontFamily: 'var(--font-display)',
+                  background: 'var(--saffron-tint)',
+                  color: 'var(--ink)',
+                  border: '2px solid var(--ink)',
+                }}
+                aria-hidden="true"
               >
-                {r.label} ({r.shortLabel})
-              </Choice>
-            ))}
-          </div>
-        </Section>
+                {avatarInitial}
+              </div>
 
-        {/* Password */}
-        <Section title="Password" description="Choose a new password for signing in.">
-          <form onSubmit={handleChangePassword} className="space-y-4">
-            <div>
-              <Label htmlFor="new-password">New password</Label>
-              <Input
-                id="new-password"
-                type="password"
-                value={pw}
-                onChange={e => setPw(e.target.value)}
-                autoComplete="new-password"
-                minLength={6}
-              />
-            </div>
-            <div>
-              <Label htmlFor="confirm-password">Confirm new password</Label>
-              <Input
-                id="confirm-password"
-                type="password"
-                value={pw2}
-                onChange={e => setPw2(e.target.value)}
-                autoComplete="new-password"
-                minLength={6}
-              />
-            </div>
-            {pwError && <Message kind="error">{pwError}</Message>}
-            <Button type="submit" variant="secondary" loading={pwLoading} disabled={!pw || !pw2}>
-              Update password
-            </Button>
-          </form>
-        </Section>
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-[17px] leading-tight truncate" style={{ color: 'var(--ink)' }}>
+                  {displayName}
+                </p>
+                <p className="text-sm truncate mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                  {user.email}
+                </p>
+              </div>
 
-        {/* Session */}
-        <Section title="Sign out" description="End your session on this device.">
-          <Button variant="secondary" onClick={() => signOutWithGuard(user.id)}>
-            <LogOut size={16} strokeWidth={1.75} />
-            Sign out
-          </Button>
-        </Section>
-
-        {/* Connect AI Agent (MCP) */}
-        <Section
-          title="Connect AI Agent (MCP)"
-          description="Connect Claude, ChatGPT, or any MCP-compatible AI assistant to your private Forage fridge, recipes, and shopping list."
-        >
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="mcp-endpoint">MCP endpoint URL</Label>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                <input
-                  id="mcp-endpoint"
-                  type="text"
-                  readOnly
-                  value={MCP_ENDPOINT}
-                  onFocus={(e) => e.target.select()}
-                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-[10px] border text-sm font-mono select-all"
-                  style={{
-                    background: 'var(--bg)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink)',
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleCopyMcpUrl}
-                  className="shrink-0"
-                >
-                  {mcpCopied ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                  {mcpCopied ? 'Copied' : 'Copy URL'}
-                </Button>
+              <div className="shrink-0 flex flex-col items-end gap-1.5">
+                {install.state === 'installed' && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
+                    style={{ background: 'var(--fresh-tint)', color: 'var(--fresh)' }}
+                  >
+                    <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                    Installed
+                  </span>
+                )}
+                {providers.has('google') && (
+                  <span
+                    className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                    style={{ background: 'var(--bg-sunk)', color: 'var(--ink-muted)' }}
+                  >
+                    Google
+                  </span>
+                )}
               </div>
             </div>
+          </Card>
 
-            <div>
-              <p className="text-sm font-semibold mb-2">Example prompts</p>
-              <ul className="space-y-2">
-                {MCP_EXAMPLE_PROMPTS.map((prompt) => (
-                  <li
-                    key={prompt}
-                    className="flex items-start gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-sm leading-relaxed"
+          {showInstallBanner && (
+            <div
+              className="rounded-[16px] border px-5 py-4 flex flex-col sm:flex-row sm:items-center gap-3.5"
+              style={{
+                background: 'var(--saffron-tint)',
+                borderColor: 'var(--saffron)',
+              }}
+            >
+              <div className="flex items-start gap-3 flex-1 min-w-0">
+                <IconBadge icon={Download} tone="saffron" />
+                <div className="min-w-0">
+                  <p className="font-bold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                    Install Forage
+                  </p>
+                  <p className="text-sm mt-0.5 leading-snug" style={{ color: 'var(--saffron-ink)' }}>
+                    {install.state === 'available'
+                      ? 'Add Forage to your home screen for instant, offline-ready access.'
+                      : 'In Safari, tap Share then Add to Home Screen.'}
+                  </p>
+                </div>
+              </div>
+              {install.state === 'available' && (
+                <Button size="sm" onClick={install.install} className="shrink-0 self-start sm:self-center">
+                  Install Forage
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 1. KITCHEN — daily defaults */}
+        <Group id="kitchen" title="Kitchen">
+          <Card>
+            <form onSubmit={handleSavePrefs} className="p-5 space-y-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[19px]">Preferences</h3>
+                  <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                    Your name and default filters when browsing recipes.
+                  </p>
+                </div>
+                {prefsDirty && (
+                  <span
+                    className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                    style={{ background: 'var(--carrot-tint)', color: 'var(--carrot)' }}
+                  >
+                    Unsaved
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="display-name">Display name</Label>
+                <Input
+                  id="display-name"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  placeholder="What should we call you?"
+                  maxLength={40}
+                  autoComplete="nickname"
+                />
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold mb-2">Default servings</p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Default servings">
+                  {SERVING_CHOICES.map(c => (
+                    <Choice key={String(c.value)} active={servings === c.value} onClick={() => setServings(c.value)}>
+                      {c.label}
+                    </Choice>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold mb-2">Default diet</p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Default diet">
+                  {DIETS.map(d => (
+                    <Choice key={d.value} active={diet === d.value} onClick={() => setDiet(d.value)}>
+                      {d.value === '' ? 'No default' : d.label}
+                    </Choice>
+                  ))}
+                </div>
+              </div>
+
+              {prefsError && <Message kind="error">{prefsError}</Message>}
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <Button type="submit" loading={savingPrefs} disabled={!prefsDirty}>
+                  Save preferences
+                </Button>
+                {prefsDirty && !savingPrefs && (
+                  <Button type="button" variant="ghost" size="sm" onClick={handleDiscardPrefs}>
+                    Reset
+                  </Button>
+                )}
+              </div>
+            </form>
+
+            <div
+              className="px-5 py-4 border-t space-y-3"
+              style={{ borderColor: 'var(--border)', background: 'rgba(239, 237, 228, 0.35)' }}
+            >
+              <div className="flex items-start gap-3">
+                <IconBadge icon={Store} tone="neutral" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <h3 className="text-[16px]" style={{ fontFamily: 'var(--font-body)', fontWeight: 700 }}>
+                      Shopping links
+                    </h3>
+                    <span className="text-xs font-medium" style={{ color: 'var(--ink-muted)' }}>
+                      Saves automatically
+                    </span>
+                  </div>
+                  <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                    Store region for Instacart &amp; Amazon links.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 sm:pl-12" role="group" aria-label="Store region">
+                {Object.values(REGIONS).map((r) => (
+                  <Choice
+                    key={r.code}
+                    active={storeRegion === r.code}
+                    onClick={() => handleRegionChange(r.code)}
+                  >
+                    {r.label} ({r.shortLabel})
+                  </Choice>
+                ))}
+              </div>
+            </div>
+          </Card>
+        </Group>
+
+        {/* 2. AI & INTEGRATIONS */}
+        <Group id="integrations" title="AI & integrations">
+          <Card>
+            <div className="p-5 space-y-4">
+              <div className="flex items-start gap-3">
+                <IconBadge icon={Sparkles} tone="brand" />
+                <div className="min-w-0">
+                  <h3 className="text-[19px]">Connect AI Agent (MCP)</h3>
+                  <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                    Link Claude, ChatGPT, or any MCP app to your private fridge, recipes, and shopping list.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="mcp-endpoint">Endpoint URL</Label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="mcp-endpoint"
+                    type="text"
+                    readOnly
+                    value={MCP_ENDPOINT}
+                    onFocus={(e) => e.target.select()}
+                    className="flex-1 min-w-0 px-2.5 sm:px-3.5 py-2.5 rounded-[10px] border text-[12px] sm:text-sm font-mono select-all"
                     style={{
                       background: 'var(--bg)',
                       borderColor: 'var(--border)',
                       color: 'var(--ink)',
                     }}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleCopy('mcp-url', MCP_ENDPOINT)}
+                    className="shrink-0 h-[40px] sm:h-[42px] px-3 sm:px-4 gap-1.5"
                   >
-                    <Sparkles
-                      size={15}
-                      strokeWidth={1.75}
-                      className="shrink-0 mt-0.5"
-                      style={{ color: 'var(--brand)' }}
-                      aria-hidden="true"
-                    />
-                    <span>&ldquo;{prompt}&rdquo;</span>
-                  </li>
-                ))}
-              </ul>
+                    {copiedKey === 'mcp-url'
+                      ? <Check size={15} strokeWidth={2.25} />
+                      : <Copy size={15} strokeWidth={1.85} />}
+                    <span>{copiedKey === 'mcp-url' ? 'Copied' : 'Copy'}</span>
+                  </Button>
+                </div>
+              </div>
             </div>
 
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-              Authenticated per request with Supabase Auth / OAuth 2.1 and enforced by Row Level Security, so your agent can only access your own kitchen.
-            </p>
-          </div>
-        </Section>
-
-        {/* Feedback */}
-        <Section
-          title="Feedback & bugs"
-          description="Found a bug, missing an ingredient, or have an idea? Send a quick note on GitHub."
-        >
-          <a
-            href="https://github.com/ParsaHosseinpour/forage/issues/new?title=Feedback%3A%20"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center justify-center gap-2 font-bold rounded-full cursor-pointer select-none transition-[transform,box-shadow,background-color] duration-100 border-2 border-[var(--ink)] shadow-[0_3px_0_var(--ink)] active:translate-y-[2px] active:shadow-[0_1px_0_var(--ink)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--bg-sunk)] px-5 py-2.5 text-[15px]"
-          >
-            <MessageSquare size={16} strokeWidth={1.75} />
-            Send feedback
-          </a>
-        </Section>
-
-        {/* Privacy & cookies */}
-        <Section
-          title="Privacy & cookies"
-          description="Control optional offline fridge storage and Google Fonts, or read how your data is handled."
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            <Button variant="secondary" onClick={openSettings}>
-              Cookie settings
-            </Button>
-            <Link to="/privacy" className="text-[15px] font-semibold underline underline-offset-4" style={{ color: 'var(--brand)' }}>
-              Privacy policy
-            </Link>
-          </div>
-        </Section>
-
-        {/* Danger zone */}
-        <Section
-          tone="danger"
-          title="Delete account"
-          description="Permanently deletes your account and everything in it immediately from Forage: your fridge, saved recipes, meal plan, shopping list and cook history. Encrypted provider backups may linger briefly before expiring — see the Privacy policy for details."
-        >
-          {!confirmOpen ? (
-            <Button variant="danger" className="!border-[var(--danger-soft)]" onClick={() => setConfirmOpen(true)}>
-              <TriangleAlert size={16} strokeWidth={1.75} />
-              Delete my account…
-            </Button>
-          ) : (
-            <div className="space-y-4">
-              <div>
-                <Label htmlFor="confirm-email">
-                  Type <span style={{ color: 'var(--danger)' }}>{user.email}</span> to confirm
-                </Label>
-                <Input
-                  id="confirm-email"
-                  value={typed}
-                  onChange={e => setTyped(e.target.value)}
-                  autoComplete="off"
-                  autoFocus
+            <div className="border-t" style={{ borderColor: 'var(--border)' }}>
+              <button
+                type="button"
+                aria-expanded={mcpDetailsOpen}
+                aria-controls={mcpPanelId}
+                onClick={() => setMcpDetailsOpen((open) => !open)}
+                className="w-full flex items-center justify-between gap-3 px-5 py-3 text-sm font-semibold transition-colors duration-150 hover:bg-[var(--bg)] cursor-pointer"
+                style={{ color: 'var(--ink)' }}
+              >
+                <span>Example prompts &amp; security</span>
+                <ChevronDown
+                  size={17}
+                  strokeWidth={2}
+                  className="shrink-0 transition-transform duration-150"
+                  style={{
+                    color: 'var(--ink-muted)',
+                    transform: mcpDetailsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                  }}
+                  aria-hidden="true"
                 />
-              </div>
+              </button>
 
-              {deleteError && <Message kind="error">{deleteError}</Message>}
+              {mcpDetailsOpen && (
+                <div id={mcpPanelId} className="px-5 pb-5 pt-1 space-y-3 fade-in">
+                  <ul className="space-y-2">
+                    {MCP_EXAMPLE_PROMPTS.map((prompt, index) => {
+                      const promptKey = `mcp-prompt-${index}`
+                      const copied = copiedKey === promptKey
+                      return (
+                        <li
+                          key={prompt}
+                          className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-3 rounded-[10px] border px-3.5 py-2.5 text-sm leading-relaxed"
+                          style={{
+                            background: 'var(--bg)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--ink)',
+                          }}
+                        >
+                          <span className="flex-1 min-w-0">&ldquo;{prompt}&rdquo;</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(promptKey, prompt)}
+                            aria-label={copied ? 'Prompt copied' : `Copy prompt ${index + 1}`}
+                            className="shrink-0 self-end sm:self-start inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-xs font-semibold cursor-pointer transition-colors hover:bg-[var(--bg-sunk)]"
+                            style={{ color: copied ? 'var(--fresh)' : 'var(--ink-muted)' }}
+                          >
+                            {copied ? <Check size={13} strokeWidth={2.25} /> : <Copy size={13} strokeWidth={1.85} />}
+                            {copied ? 'Copied' : 'Copy'}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
 
-              <div className="flex flex-wrap gap-2">
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+                    Authenticated per request with Supabase Auth / OAuth 2.1 and enforced by Row Level Security, so your agent can only access your own kitchen.
+                  </p>
+                </div>
+              )}
+            </div>
+          </Card>
+        </Group>
+
+        {/* 3. APP & SUPPORT — calm divided settings list */}
+        <Group id="app-support" title="App & support">
+          <Card>
+            <div className="divide-y divide-[var(--border)]">
+              <a
+                href={FEEDBACK_URL}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Feedback & bugs"
+                aria-describedby={feedbackDescId}
+                className={rowClass}
+              >
+                <IconBadge icon={MessageSquare} tone="neutral" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                    Feedback &amp; bugs
+                  </p>
+                  <p id={feedbackDescId} className="text-xs mt-0.5 leading-snug" style={{ color: 'var(--ink-muted)' }}>
+                    Report an issue or idea on GitHub
+                  </p>
+                </div>
+                <ExternalLink size={16} strokeWidth={1.85} className="shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+              </a>
+
+              <button
+                type="button"
+                onClick={openSettings}
+                aria-label="Cookie settings"
+                aria-describedby={cookiesDescId}
+                className={rowClass}
+              >
+                <IconBadge icon={Cookie} tone="neutral" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                    Cookie settings
+                  </p>
+                  <p id={cookiesDescId} className="text-xs mt-0.5 leading-snug" style={{ color: 'var(--ink-muted)' }}>
+                    Offline storage &amp; font choices
+                  </p>
+                </div>
+                <ChevronRight size={17} strokeWidth={1.85} className="shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+              </button>
+
+              <Link
+                to="/privacy"
+                aria-label="Privacy policy"
+                aria-describedby={privacyDescId}
+                className={rowClass}
+              >
+                <IconBadge icon={Shield} tone="neutral" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                    Privacy policy
+                  </p>
+                  <p id={privacyDescId} className="text-xs mt-0.5 leading-snug" style={{ color: 'var(--ink-muted)' }}>
+                    How your data is stored &amp; deleted
+                  </p>
+                </div>
+                <ChevronRight size={17} strokeWidth={1.85} className="shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+              </Link>
+            </div>
+          </Card>
+        </Group>
+
+        {/* 4. ACCOUNT — security & session */}
+        <Group id="account" title="Account">
+          <Card>
+            <div className="divide-y divide-[var(--border)]">
+              <div>
                 <button
                   type="button"
-                  onClick={handleDelete}
-                  disabled={!emailMatches || deleting}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[10px] text-sm font-semibold text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ background: 'var(--danger)' }}
+                  aria-expanded={pwOpen}
+                  aria-controls={pwPanelId}
+                  onClick={() => { setPwOpen((open) => !open); setPwError('') }}
+                  className={rowClass}
                 >
-                  {deleting ? <span className="spinner" /> : 'Permanently delete account'}
+                  <IconBadge icon={KeyRound} tone="neutral" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                      Password
+                    </p>
+                    <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--ink-muted)' }}>
+                      {isGoogleOnly
+                        ? 'Signed in with Google · optionally add a password'
+                        : 'Update your sign-in password'}
+                    </p>
+                  </div>
+                  <ChevronDown
+                    size={17}
+                    strokeWidth={1.85}
+                    className="shrink-0 transition-transform duration-150"
+                    style={{
+                      color: 'var(--ink-muted)',
+                      transform: pwOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    }}
+                    aria-hidden="true"
+                  />
                 </button>
-                <Button
-                  variant="ghost"
-                  disabled={deleting}
-                  onClick={() => { setConfirmOpen(false); setTyped(''); setDeleteError('') }}
-                >
-                  Cancel
-                </Button>
+
+                {pwOpen && (
+                  <form
+                    id={pwPanelId}
+                    onSubmit={handleChangePassword}
+                    className="px-5 pb-5 pt-2 space-y-4 fade-in"
+                    style={{ background: 'rgba(239, 237, 228, 0.25)' }}
+                  >
+                    <div>
+                      <Label htmlFor="new-password">New password</Label>
+                      <Input
+                        id="new-password"
+                        type="password"
+                        value={pw}
+                        onChange={e => setPw(e.target.value)}
+                        autoComplete="new-password"
+                        minLength={6}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="confirm-password">Confirm new password</Label>
+                      <Input
+                        id="confirm-password"
+                        type="password"
+                        value={pw2}
+                        onChange={e => setPw2(e.target.value)}
+                        autoComplete="new-password"
+                        minLength={6}
+                      />
+                    </div>
+                    {pwError && <Message kind="error">{pwError}</Message>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="submit" variant="secondary" size="sm" loading={pwLoading} disabled={!pw || !pw2}>
+                        Update password
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={pwLoading}
+                        onClick={() => { setPwOpen(false); setPw(''); setPw2(''); setPwError('') }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              <button
+                type="button"
+                aria-label="Sign out"
+                aria-describedby={signOutDescId}
+                onClick={() => signOutWithGuard(user.id)}
+                className={rowClass}
+              >
+                <IconBadge icon={LogOut} tone="neutral" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                    Sign out
+                  </p>
+                  <p id={signOutDescId} className="text-xs mt-0.5 truncate" style={{ color: 'var(--ink-muted)' }}>
+                    End your session on this device
+                  </p>
+                </div>
+                <ChevronRight size={17} strokeWidth={1.85} className="shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+              </button>
+            </div>
+          </Card>
+        </Group>
+
+        {/* 5. DANGER ZONE */}
+        <Group id="danger-zone" title="Danger zone" tone="danger">
+          <Card tone="danger" className="p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <IconBadge icon={TriangleAlert} tone="danger" />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[18px]" style={{ color: 'var(--danger)' }}>
+                  Delete account
+                </h3>
+                <p className="text-sm mt-1 leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+                  Immediately removes your fridge, saved recipes, meal plan, shopping list, and cook history. Encrypted provider backups may linger briefly — see the{' '}
+                  <Link to="/privacy" className="underline underline-offset-2 font-medium" style={{ color: 'var(--ink)' }}>
+                    Privacy policy
+                  </Link>.
+                </p>
               </div>
             </div>
-          )}
-        </Section>
 
-        <p className="text-xs text-center pt-2" style={{ color: 'var(--ink-muted)' }}>
+            <div className="sm:pl-12">
+              {!confirmOpen ? (
+                <Button variant="danger" className="!border-[var(--danger-soft)]" size="sm" onClick={() => setConfirmOpen(true)}>
+                  <TriangleAlert size={15} strokeWidth={1.85} />
+                  Delete my account…
+                </Button>
+              ) : (
+                  <div className="mt-4 space-y-3.5 fade-in">
+                    <div>
+                      <Label htmlFor="confirm-email">
+                        Type <span style={{ color: 'var(--danger)' }}>{user.email}</span> to confirm
+                      </Label>
+                      <Input
+                        id="confirm-email"
+                        value={typed}
+                        onChange={e => setTyped(e.target.value)}
+                        autoComplete="off"
+                        autoFocus
+                      />
+                    </div>
+
+                    {deleteError && <Message kind="error">{deleteError}</Message>}
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDelete}
+                        disabled={!emailMatches || deleting}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full text-sm font-bold text-white cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        style={{ background: 'var(--danger)' }}
+                      >
+                        {deleting ? <span className="spinner" /> : 'Permanently delete account'}
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={deleting}
+                        onClick={() => { setConfirmOpen(false); setTyped(''); setDeleteError('') }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+            </div>
+          </Card>
+        </Group>
+
+        <p className="text-xs text-center pt-1" style={{ color: 'var(--ink-muted)' }}>
           Barcode data via{' '}
           <a
             href="https://world.openfoodfacts.org/"
