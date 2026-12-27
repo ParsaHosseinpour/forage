@@ -489,6 +489,19 @@ export default function BarcodeScannerModal({
                 </Button>
               </div>
             </div>
+
+            <p className="text-xs text-center pt-1" style={{ color: 'var(--ink-muted)' }}>
+              Checking nutrition or allergens?{' '}
+              <a
+                href="https://check.forages.cv"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold underline underline-offset-2 hover:opacity-80"
+                style={{ color: 'var(--brand)' }}
+              >
+                Forage Check — Scan labels
+              </a>
+            </p>
           </div>
         )}
 

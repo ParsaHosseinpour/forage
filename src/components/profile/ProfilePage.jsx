@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   MessageSquare,
+  ScanBarcode,
   Shield,
   Sparkles,
   Store,
@@ -31,6 +32,7 @@ import { useStoreRegion } from '../../hooks/useStoreRegion'
 import { REGIONS, copyToClipboard } from '../../lib/shoppingLinks'
 
 const MCP_ENDPOINT = 'https://forages.cv/api/mcp'
+const FORAGE_CHECK_URL = 'https://check.forages.cv'
 const MCP_EXAMPLE_PROMPTS = [
   'Read this grocery receipt photo and add the items with likely expiry dates to my Forage fridge.',
   'What can I cook in under 30 minutes using what’s expiring soon in my Forage fridge?',
@@ -155,6 +157,7 @@ export default function ProfilePage({ user }) {
   const mcpPanelId = useId()
   const pwPanelId = useId()
   const feedbackDescId = useId()
+  const forageCheckDescId = useId()
   const cookiesDescId = useId()
   const privacyDescId = useId()
   const signOutDescId = useId()
@@ -574,6 +577,26 @@ export default function ProfilePage({ user }) {
         <Group id="app-support" title="App & support">
           <Card>
             <div className="divide-y divide-[var(--border)]">
+              <a
+                href={FORAGE_CHECK_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Forage Check — Scan labels"
+                aria-describedby={forageCheckDescId}
+                className={rowClass}
+              >
+                <IconBadge icon={ScanBarcode} tone="brand" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
+                    Forage Check — Scan labels
+                  </p>
+                  <p id={forageCheckDescId} className="text-xs mt-0.5 leading-snug" style={{ color: 'var(--ink-muted)' }}>
+                    Companion app sharing your Forage account &amp; fridge
+                  </p>
+                </div>
+                <ExternalLink size={16} strokeWidth={1.85} className="shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+              </a>
+
               <a
                 href={FEEDBACK_URL}
                 target="_blank"

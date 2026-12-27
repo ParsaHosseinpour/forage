@@ -22,4 +22,5 @@ Diet tags are automatic — check ingredient labels if you have an allergy. Reci
 
 ## Optional
 
+- [Forage Check](https://check.forages.cv): Companion label-checking app sharing the same Forage account and `fridge_items` table when you choose to add an item. Scan history and stats stay local in the browser, barcode lookups proxy Open Food Facts (ODbL) with a non-personal nutrition cache, and there are no ads, trackers, or third-party analytics. Source: https://github.com/ParsaHosseinpour/forage-check
 - [Forage README](https://github.com/ParsaHosseinpour/forage#readme): Full feature overview, architecture, self-hosting steps, and roadmap.

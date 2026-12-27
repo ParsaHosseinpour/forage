@@ -268,6 +268,14 @@ export default function LandingPage() {
         <div className="max-w-6xl mx-auto px-5 py-8 flex flex-wrap items-center justify-between gap-4">
           <Wordmark light />
           <div className="flex flex-wrap items-center gap-6">
+            <a
+              href="https://check.forages.cv"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[15px] font-bold underline underline-offset-4"
+            >
+              Forage Check
+            </a>
             <Link to="/privacy" className="text-[15px] font-bold underline underline-offset-4">Privacy</Link>
             <button type="button" onClick={openSettings} className="text-[15px] font-bold underline underline-offset-4">
               Cookie settings

@@ -61,7 +61,7 @@ export const denyOAuthAuthorization = (authorizationId) =>
   supabase.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true })
 
 // Sign out this browser session only. The default "global" scope revokes all
-// sessions for the user — including OAuth 2.1 MCP grants (Claude, ChatGPT).
+// sessions for the user — including Forage Check and OAuth 2.1 MCP grants (Claude, ChatGPT).
 export const signOut = () =>
   supabase.auth.signOut({ scope: 'local' })
 
