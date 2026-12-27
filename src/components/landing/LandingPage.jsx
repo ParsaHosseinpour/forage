@@ -280,6 +280,14 @@ export default function LandingPage() {
             <button type="button" onClick={openSettings} className="text-[15px] font-bold underline underline-offset-4">
               Cookie settings
             </button>
+            <a
+              href="https://github.com/ParsaHosseinpour/forage"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[15px] font-bold underline underline-offset-4"
+            >
+              Source
+            </a>
             <Link to="/login" className="text-[15px] font-bold underline underline-offset-4">Sign in</Link>
           </div>
         </div>
