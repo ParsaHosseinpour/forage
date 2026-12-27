@@ -22,10 +22,23 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 - **Cooking history.** A timeline of everything you've cooked, taggable by meal type, rateable on a five-point scale, with a weekly summary and a "cook again" shortcut.
 - **Weekly meal planner.** A 7-day grid with 4 slots per day and an in-page meal picker modal (`Saved`, `From fridge`, and live search across all 850+ visible recipes). Browse any week, schedule a recipe into any week up to 12 weeks ahead from the recipe page or planner, copy a week into the next one (meals already there are skipped), and cook straight from the plan (same deduction flow as the recipe page).
 - **Profile and settings.** Display name, default servings and default diet (used as the starting filters on Recipes), store region (CA / US), password change, sign out, a 1-tap **Send feedback** button (GitHub Issues), and delete account (behind a type-your-email confirmation).
+- **Barcode scanning.** Snap a barcode photo on the Fridge page (decoded locally with `zxing-wasm` — photos never leave your device) and look up product info through the authenticated `/api/barcode` proxy to [Open Food Facts](https://world.openfoodfacts.org/) (ODbL), backed by the shared `public.product_nutrition_cache` table.
+- **AI agent access (MCP).** Stateless Streamable HTTP Model Context Protocol endpoint at `https://forages.cv/api/mcp` authenticated via Supabase Auth / OAuth 2.1 and enforced by Row Level Security.
 - **Install and offline.** Forage is an installable web app: add it to your phone's home screen or your desktop and it opens in its own window. The app itself (pages, styles, fonts after the first visit) is cached, so it opens with no connection. Offline viewing and editing covers **fridge and pantry staples only**: your last saved copy stays visible with its timestamp, and changes are queued and synced when you reconnect (sign-out warns before discarding unsynced changes). Other pages still need a connection and show a clear offline message instead of an empty screen. When a new version is deployed, an "update ready" toast lets you reload at a good moment.
 - **Everyday UX.** Removing a fridge item, history entry or planned meal shows an Undo toast before anything is deleted. Dialogs close on Escape and trap focus. The browser Back button closes an open recipe instead of leaving the page. Error boundaries wrap the app and each page so one broken screen cannot take the whole app down, and navigating away resets the error. Each page sets its own tab title.
 - **Auth.** Google sign-in plus email sign-up, sign-in, forgot-password, and resend-confirmation flows, sent via Forage-branded HTML templates (`supabase/templates/`) over Resend custom SMTP (3,000 emails/month on the live project instead of Supabase's default 2/hour limit).
 - **Privacy and cookie settings.** A public Privacy policy at `/privacy` explains what Forage stores, Cook Mode microphone and speech handling, third-party services (including Resend and cookieless Vercel Web Analytics & Speed Insights), immediate account deletion with temporary provider backup retention, and privacy rights. A cookie & storage banner and settings dialog let visitors control optional offline fridge storage and Google Fonts (no ad or tracking cookies).
+
+---
+
+## Companion app — Forage Check
+
+**[Forage Check](https://check.forages.cv)** ([source on GitHub](https://github.com/ParsaHosseinpour/forage-check)) is our companion label-checking app for instant barcode scanning in the grocery aisle:
+
+- **Instant label checks:** shows Nutri-Score, NOVA group, allergens, additives, and nutrition summaries from [Open Food Facts](https://world.openfoodfacts.org/) (ODbL).
+- **One-tap Add to Forage:** shares the same Forage Supabase account and `public.fridge_items` table when you choose to add a scanned item to your fridge.
+- **Shared nutrition cache:** both apps read and populate the same non-personal `public.product_nutrition_cache` table (30-day TTL for hits, 7-day TTL for misses, stale fallback on upstream errors) to cut duplicate API calls.
+- **Private by default:** scan history and stats stay strictly in your browser (`localStorage`), with no ads, no trackers, and no third-party analytics. Informational only — always check the physical package for allergies and dietary needs.
 
 ---
 
@@ -36,6 +49,8 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 | Frontend | React 19 + Vite 8 + Tailwind CSS v4 + React Router 7 + lucide-react |
 | Backend | Supabase (Postgres + Auth + Row Level Security + RPC functions) |
 | Recipe data | Self-hosted in our own `recipes` table, seeded from [TheMealDB](https://www.themealdb.com/) (free, ~320 recipes), [Food.com via Hugging Face](https://huggingface.co/datasets/AkashPS11/recipes_data_food.com) (MIT licensed, 522k+ recipes with real nutrition data), and 50 hand-validated Iranian recipes |
+| Barcode data | [Open Food Facts](https://world.openfoodfacts.org/) API v3 ([ODbL](https://opendatacommons.org/licenses/odbl/)), proxied via `/api/barcode` and cached in the shared `public.product_nutrition_cache` table |
+| AI / MCP | Remote stateless Streamable HTTP MCP server at `https://forages.cv/api/mcp` (`@modelcontextprotocol/sdk`, OAuth 2.1 + RLS) |
 | PWA | `vite-plugin-pwa` (Workbox): web manifest, service worker, precached app shell |
 | Testing | Vitest + Testing Library (unit & component tests), Playwright (end-to-end against the built app with a mock backend) |
 | Hosting | Vercel, auto-deploys from `main` (cookieless Web Analytics & Speed Insights) |
@@ -189,7 +204,7 @@ npm run dev
 ### 6. Run tests
 
 ```bash
-npm test                                               # 296 Vitest unit & component tests
+npm test                                               # 432 Vitest unit & component tests
 npm run test:e2e                                       # Playwright e2e against the built app
 PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run test:e2e   # if using a preinstalled Chromium
 ```
@@ -206,6 +221,8 @@ VITE_INSTACART_IMPACT_ID=
 VITE_AMAZON_CA_TAG=
 VITE_AMAZON_US_TAG=
 ```
+
+For the authenticated barcode proxy (`api/barcode.js`) to read and populate the shared `public.product_nutrition_cache` table (created by [Forage Check](https://github.com/ParsaHosseinpour/forage-check)), set **`SUPABASE_SERVICE_ROLE_KEY`** as a **server-only** environment variable on Vercel (never prefix it with `VITE_` or commit it to `.env`). If unset locally, `/api/barcode` falls back cleanly to live Open Food Facts lookups.
 
 ### 8. Deploy to Vercel
 
