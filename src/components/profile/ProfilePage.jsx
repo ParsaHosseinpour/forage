@@ -11,7 +11,6 @@ import {
   KeyRound,
   LogOut,
   MessageSquare,
-  ScanBarcode,
   Shield,
   Sparkles,
   Store,
@@ -585,7 +584,19 @@ export default function ProfilePage({ user }) {
                 aria-describedby={forageCheckDescId}
                 className={rowClass}
               >
-                <IconBadge icon={ScanBarcode} tone="brand" />
+                <span
+                  className="shrink-0 w-9 h-9 rounded-[10px] overflow-hidden block"
+                  style={{ background: '#FFD23F', boxShadow: '0 0 0 1px rgba(43, 33, 24, 0.14)' }}
+                  aria-hidden="true"
+                >
+                  <img
+                    src="/icons/forage-check.svg"
+                    alt=""
+                    width={36}
+                    height={36}
+                    className="w-full h-full block"
+                  />
+                </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-[15px] leading-snug" style={{ color: 'var(--ink)' }}>
                     Forage Check — Scan labels

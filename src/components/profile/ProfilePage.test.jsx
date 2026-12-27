@@ -95,7 +95,9 @@ describe('ProfilePage', () => {
     expect(screen.queryByRole('heading', { name: /install forage/i })).not.toBeInTheDocument()
 
     // Accessible names match privacy-cookies.spec.js contract.
-    expect(screen.getByRole('link', { name: 'Forage Check — Scan labels' })).toHaveAttribute('href', 'https://check.forages.cv')
+    const forageCheckLink = screen.getByRole('link', { name: 'Forage Check — Scan labels' })
+    expect(forageCheckLink).toHaveAttribute('href', 'https://check.forages.cv')
+    expect(forageCheckLink.querySelector('img')).toHaveAttribute('src', '/icons/forage-check.svg')
     expect(screen.getByRole('button', { name: 'Cookie settings' })).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Privacy policy' })[0]).toHaveAttribute('href', '/privacy')
   })
