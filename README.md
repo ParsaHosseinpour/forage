@@ -350,3 +350,9 @@ supabase_*.sql               # Migrations, run in the order listed above
 - [x] Redesigned weekly meal planner with in-page `PlanMealModal` picker
 - [x] Hands-free Cook Mode (Screen Wake Lock, auto-detected timers, ingredient checklist, Read Aloud + Auto-read, opt-in Voice commands)
 - [x] Public shareable recipe pages (`/r/:id`), `sitemap.xml`, `robots.txt`, allergen note, and in-app rate-limited **Report a problem** form
+
+---
+
+## License
+
+Forage is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0`). Third-party datasets and assets remain under their respective licenses (Open Food Facts: [ODbL](https://opendatacommons.org/licenses/odbl/), Food.com dataset: MIT, OpenMoji meal icons: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
