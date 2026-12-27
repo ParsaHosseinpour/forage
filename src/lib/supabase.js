@@ -178,6 +178,36 @@ export const getSavedIds = async (userId) => {
   return new Set((data ?? []).map(r => r.recipe_id))
 }
 
+// ─── Private imported recipes helpers (Step 37) ──────────────────────────────
+
+export const getUserRecipes = (userId) =>
+  supabase
+    .from('user_recipes')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+
+export const insertUserRecipe = (userId, recipe) =>
+  supabase
+    .from('user_recipes')
+    .insert([{ ...recipe, user_id: userId }])
+    .select()
+    .single()
+
+export const updateUserRecipe = (id, updates) =>
+  supabase
+    .from('user_recipes')
+    .update(updates)
+    .eq('id', id)
+    .select()
+    .single()
+
+export const deleteUserRecipe = (id) =>
+  supabase
+    .from('user_recipes')
+    .delete()
+    .eq('id', id)
+
 // ─── Shopping checks helpers ─────────────────────────────────────────────────
 
 export const getShoppingChecks = async (userId) => {

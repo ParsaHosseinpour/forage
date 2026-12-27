@@ -1,4 +1,4 @@
-import { Clock, Users } from 'lucide-react'
+import { Clock, Lock, Users } from 'lucide-react'
 import SaveButton from './SaveButton'
 import Produce from '../ui/Produce'
 import { produceKey } from '../../lib/produceMap'
@@ -103,6 +103,17 @@ export default function RecipeCard({ recipe, onClick, isSaved = false, onSave, p
               : <Produce name={produceKey(recipe.title) ?? 'Tomatoes'} size={84} />}
           </div>
         </button>
+
+        {recipe._private && (
+          <div className="absolute top-2.5 left-2.5 pointer-events-none">
+            <span
+              className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-bold"
+              style={{ background: 'var(--surface)', color: 'var(--ink)', border: '1.5px solid var(--ink)' }}
+            >
+              <Lock size={11} strokeWidth={2.2} aria-hidden="true" /> Private
+            </span>
+          </div>
+        )}
 
         {(recipe.diets?.length > 0 || expiringMatch) && (
           <div className="absolute bottom-2 left-2 flex flex-wrap gap-1 pointer-events-none">

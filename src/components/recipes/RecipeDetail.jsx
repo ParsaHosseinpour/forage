@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
-import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, UtensilsCrossed, CalendarPlus, ChefHat, Share2, Check, Play } from 'lucide-react'
+import { Clock, ChevronLeft, ExternalLink, ShoppingCart, CheckCircle2, Loader2, UtensilsCrossed, CalendarPlus, ChefHat, Share2, Check, Play, Lock, Trash2 } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { ingredientMatches } from '../../lib/recipeDb'
 import { getMissingTier } from '../../lib/recipeUtils'
 import { displayQty, formatFraction } from '../../lib/unitNorm'
 import { copyToClipboard } from '../../lib/shoppingLinks'
+import { extractDomain } from '../../lib/userRecipes'
 import Button from '../ui/Button'
 import SaveButton from './SaveButton'
 import CookItModal from './CookItModal'
@@ -57,6 +58,7 @@ export default function RecipeDetail({
   onSave,
   onCook,
   onSchedule,
+  onDeleteImported,
 }) {
   const [result, setResult]                 = useState({ id: null, detail: null, error: '', servings: null })
   const [showCookModal, setShowCookModal]   = useState(false)
@@ -64,8 +66,15 @@ export default function RecipeDetail({
   const [showScheduleModal, setShowScheduleModal] = useState(false)
   const [servingsOverride, setServingsOverride]   = useState({ id: null, value: null })
   const [shareCopied, setShareCopied]       = useState(false)
+  const [deleteConfirmId, setDeleteConfirmId] = useState(null)
+  const [deleting, setDeleting]             = useState(false)
+  const [deleteError, setDeleteError]       = useState('')
+
+  const isPrivate = Boolean(recipe._private || recipe._source === 'user')
+  const confirmingDelete = deleteConfirmId === recipe.id
 
   const handleShare = async () => {
+    if (isPrivate) return
     const url = `${window.location.origin}/r/${recipe.id}`
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
@@ -82,6 +91,18 @@ export default function RecipeDetail({
     }
   }
 
+  const handleConfirmDelete = async () => {
+    if (!onDeleteImported || deleting) return
+    setDeleteError('')
+    setDeleting(true)
+    try {
+      await onDeleteImported(recipe)
+    } catch (err) {
+      setDeleteError(err?.message || 'Could not delete this recipe. Please try again.')
+      setDeleting(false)
+    }
+  }
+
   const loading  = result.id !== recipe.id
   const detail   = loading ? null : result.detail
   const error    = loading ? '' : result.error
@@ -90,11 +111,13 @@ export default function RecipeDetail({
 
   useEffect(() => {
     let cancelled = false
-    // If recipe already has full detail (DB source with extendedIngredients), skip round-trip
-    const hasDetail = recipe._source === 'db' && recipe.extendedIngredients?.length > 0
+    // If recipe already has full detail (DB or private user import with extendedIngredients), skip round-trip
+    const hasDetail = (recipe._source === 'db' || recipe._source === 'user') && recipe.extendedIngredients?.length > 0
     const fetch = hasDetail
       ? Promise.resolve({ detail: recipe, fromDb: true })
-      : getRecipeDetails(recipe.id)
+      : recipe._private
+        ? Promise.resolve({ detail: recipe, fromDb: true })
+        : getRecipeDetails(recipe.id)
 
     fetch
       .then(({ detail: d }) => {
@@ -146,29 +169,55 @@ export default function RecipeDetail({
 
       {/* Title + actions */}
       <div className="mb-7 sm:mb-8">
+        {isPrivate && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
+            <span
+              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-bold border-[1.5px]"
+              style={{ background: 'var(--bg-sunk)', borderColor: 'var(--ink)', color: 'var(--ink)' }}
+            >
+              <Lock size={12} strokeWidth={2.2} aria-hidden="true" /> Private
+            </span>
+            {(recipe.sourceUrl || detail?.sourceUrl) && (
+              <a
+                href={detail?.sourceUrl || recipe.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sm font-semibold hover:underline"
+                style={{ color: 'var(--brand)' }}
+              >
+                Original recipe on {recipe.sourceDomain || detail?.sourceDomain || extractDomain(detail?.sourceUrl || recipe.sourceUrl) || 'source'} <span aria-hidden="true">→</span>
+              </a>
+            )}
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-3 mb-3">
           <h1 className="flex-1 min-w-0 break-words text-[32px] sm:text-5xl leading-[1.08]">
             {recipe.title}
           </h1>
-          <div className="flex items-center gap-2 flex-shrink-0 pt-0.5">
-            {onSave && <SaveButton saved={isSaved} onClick={onSave} size="lg" />}
-            <button
-              type="button"
-              onClick={handleShare}
-              title={shareCopied ? 'Link copied' : 'Share recipe'}
-              aria-label={shareCopied ? 'Link copied' : 'Share recipe link'}
-              className="flex items-center justify-center rounded-full border-2 transition-colors duration-100"
-              style={{
-                width: 44,
-                height: 44,
-                background: shareCopied ? 'var(--fresh-tint)' : '#fff',
-                borderColor: 'var(--ink)',
-                color: shareCopied ? 'var(--fresh)' : 'var(--ink)',
-              }}
-            >
-              {shareCopied ? <Check size={20} strokeWidth={2.25} /> : <Share2 size={19} strokeWidth={2} />}
-            </button>
-          </div>
+          {(onSave || !isPrivate) && (
+            <div className="flex items-center gap-2 flex-shrink-0 pt-0.5">
+              {onSave && <SaveButton saved={isSaved} onClick={onSave} size="lg" />}
+              {!isPrivate && (
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  title={shareCopied ? 'Link copied' : 'Share recipe'}
+                  aria-label={shareCopied ? 'Link copied' : 'Share recipe link'}
+                  className="flex items-center justify-center rounded-full border-2 transition-colors duration-100"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    background: shareCopied ? 'var(--fresh-tint)' : '#fff',
+                    borderColor: 'var(--ink)',
+                    color: shareCopied ? 'var(--fresh)' : 'var(--ink)',
+                  }}
+                >
+                  {shareCopied ? <Check size={20} strokeWidth={2.25} /> : <Share2 size={19} strokeWidth={2} />}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {((onCook && detail) || onSchedule) && (
@@ -213,7 +262,7 @@ export default function RecipeDetail({
               {recipe.cuisine || detail.cuisine}
             </span>
           )}
-          {detail?.sourceUrl && (
+          {!isPrivate && detail?.sourceUrl && (
             <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer"
                className="flex items-center gap-1.5 ml-auto hover:text-[var(--brand)] transition-colors">
               Source <ExternalLink size={13} />
@@ -400,13 +449,69 @@ export default function RecipeDetail({
         </div>
       )}
 
-      {/* Report a problem */}
-      <div className="mt-10 pt-5 border-t flex items-center justify-between gap-3 flex-wrap" style={{ borderColor: 'var(--border)' }}>
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-          Spot a wrong quantity, missing step, or incorrect tag?
-        </p>
-        <ReportProblemLink recipe={detail ?? recipe} />
-      </div>
+      {/* Bottom action: Delete for private imports, Report a problem for public catalog */}
+      {isPrivate ? (
+        onDeleteImported && (
+          <div className="mt-10 pt-5 border-t space-y-2.5" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                {confirmingDelete
+                  ? 'Remove this imported recipe from your private collection?'
+                  : 'Imported privately to your account. You can remove it anytime.'}
+              </p>
+              {confirmingDelete ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={deleting}
+                    onClick={() => {
+                      setDeleteConfirmId(null)
+                      setDeleteError('')
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    loading={deleting}
+                    onClick={handleConfirmDelete}
+                  >
+                    {deleting ? 'Deleting…' : 'Confirm delete'}
+                  </Button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteError('')
+                    setDeleteConfirmId(recipe.id)
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border cursor-pointer hover:brightness-[0.97] transition-all"
+                  style={{ background: 'var(--danger-tint)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                >
+                  <Trash2 size={13} strokeWidth={2} /> Delete imported recipe
+                </button>
+              )}
+            </div>
+            {deleteError && (
+              <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
+                {deleteError}
+              </p>
+            )}
+          </div>
+        )
+      ) : (
+        <div className="mt-10 pt-5 border-t flex items-center justify-between gap-3 flex-wrap" style={{ borderColor: 'var(--border)' }}>
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            Spot a wrong quantity, missing step, or incorrect tag?
+          </p>
+          <ReportProblemLink recipe={detail ?? recipe} />
+        </div>
+      )}
 
       {/* Add to Schedule modal */}
       {showScheduleModal && (

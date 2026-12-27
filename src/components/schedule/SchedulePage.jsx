@@ -697,7 +697,13 @@ export default function SchedulePage({ user }) {
   const compactWeekLabel = useMemo(() => formatCompactWeekRange(weekStart), [weekStart])
 
   const handleOpenRecipe = (recipe) => {
-    if (recipe?.id) navigate(`/r/${recipe.id}`)
+    if (!recipe?.id) return
+    if (recipe._private || String(recipe.id).startsWith('private-')) {
+      const privateId = recipe._userRecipeId || String(recipe.id).replace(/^private-/, '')
+      navigate('/saved', { state: { openPrivateRecipeId: privateId } })
+      return
+    }
+    navigate(`/r/${recipe.id}`)
   }
 
   const handleOpenPicker = (dayIdx, slotType) => {
