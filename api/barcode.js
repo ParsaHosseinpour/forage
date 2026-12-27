@@ -2,15 +2,32 @@ import { authenticateRequest, getClientIp } from './_lib/auth.js'
 import {
   FOUND_TTL_MS,
   NOT_FOUND_TTL_MS,
-  compactCategoryTags,
   createBarcodeCacheClient,
   rowToProduct,
+  sanitizeCachePayload,
 } from './_lib/barcodeCache.js'
 import { createRateLimiter } from './_lib/rateLimit.js'
 
 const OPEN_FOOD_FACTS_ORIGIN = 'https://world.openfoodfacts.org'
 const USER_AGENT = 'Forage/1.0 (forages.cv)'
-const FIELDS = 'product_name,product_name_en,generic_name,quantity,brands,categories_tags,code'
+// Fetch the full field set shared with Forage Check so cache misses from
+// either app populate `public.product_nutrition_cache` for both apps.
+const FIELDS = [
+  'code',
+  'product_name',
+  'product_name_en',
+  'generic_name',
+  'brands',
+  'quantity',
+  'categories_tags',
+  'nutriscore_grade',
+  'nova_group',
+  'nutriments',
+  'allergens_tags',
+  'additives_tags',
+  'ingredients_text',
+  'image_front_small_url',
+].join(',')
 const BARCODE_RE = /^\d{8,14}$/
 const UPSTREAM_TIMEOUT_MS = 6_000
 const UPSTREAM_BUCKET = 'off-upstream'
@@ -24,13 +41,14 @@ const DEFAULT_AUTH_FAIL_LIMIT = { maxRequests: 20, windowMs: 60_000 }
 
 /**
  * Authenticated serverless proxy for Open Food Facts API v3 product lookups,
- * backed by Forage's shared Supabase `barcode_cache` table.
+ * backed by the shared Supabase `public.product_nutrition_cache` table
+ * (shared with companion app Forage Check).
  *
  * Cache behavior:
  *   - `found` entries live 30 days and are served stale if OFF fails / 429s
  *   - `not_found` entries live 7 days to avoid repeated 404 lookups
  *   - `X-Forage-Cache`: hit | negative-hit | stale | miss | bypass
- *   - `Cache-Control: private, max-age=3600` (hits) / `private, max-age=300` (misses/stale)
+ *   - `Cache-Control: private, max-age=3600` (hits) / `private, max-age=300` (negative/stale/not_found)
  */
 export function createBarcodeHandler({
   authenticate = authenticateRequest,
@@ -63,7 +81,7 @@ export function createBarcodeHandler({
     }
 
     const clientIp = getClientIp(req)
-    const authGate = authFailLimiter.check(clientIp)
+    const authGate = authFailLimiter.check(clientIp, now())
     if (!authGate.allowed) {
       res.setHeader('Retry-After', String(authGate.retryAfterSec))
       res.setHeader('Cache-Control', 'no-store')
@@ -76,7 +94,7 @@ export function createBarcodeHandler({
     const auth = await authenticate(req)
     if (!auth.ok) {
       if (auth.status === 401) {
-        authFailLimiter.consume(clientIp)
+        authFailLimiter.consume(clientIp, now())
         res.setHeader('WWW-Authenticate', 'Bearer realm="Forage"')
       }
       res.setHeader('Cache-Control', 'no-store')
@@ -97,7 +115,7 @@ export function createBarcodeHandler({
     }
 
     // Tier 1: generous per-user request cap (cache hits stay snappy).
-    const userGate = userLimiter.consume(auth.user?.id || clientIp)
+    const userGate = userLimiter.consume(auth.user?.id || clientIp, now())
     if (!userGate.allowed) {
       res.setHeader('Retry-After', String(userGate.retryAfterSec))
       res.setHeader('Cache-Control', 'no-store')
@@ -152,7 +170,7 @@ export function createBarcodeHandler({
     }
 
     // Tier 2: strict upstream Open Food Facts budget (15 req/min on actual misses only).
-    const upstreamGate = upstreamLimiter.consume(UPSTREAM_BUCKET)
+    const upstreamGate = upstreamLimiter.consume(UPSTREAM_BUCKET, now())
     if (!upstreamGate.allowed) {
       if (!staleProduct) {
         res.setHeader('Retry-After', String(upstreamGate.retryAfterSec))
@@ -202,13 +220,11 @@ export function createBarcodeHandler({
       }
 
       const data = await upstream.json()
-      const product = data?.product
-      const productName = typeof product?.product_name === 'string' ? product.product_name.trim() : ''
-      const productNameEn = typeof product?.product_name_en === 'string' ? product.product_name_en.trim() : ''
-      const genericName = typeof product?.generic_name === 'string' ? product.generic_name.trim() : ''
-      const effectiveName = productName || productNameEn || genericName
+      const cachePayload = data?.status === 'failure'
+        ? null
+        : sanitizeCachePayload(data?.product, digits)
 
-      if (data?.status === 'failure' || !effectiveName) {
+      if (!cachePayload) {
         if (cacheClient) await cacheClient.writeNotFound(digits, NOT_FOUND_TTL_MS)
         res.setHeader('X-Forage-Cache', cacheStatusHeader)
         res.setHeader('Cache-Control', 'private, max-age=300')
@@ -220,21 +236,12 @@ export function createBarcodeHandler({
         })
       }
 
-      const normalized = {
-        code: String(product.code || digits).trim(),
-        product_name: effectiveName,
-        ...(productNameEn ? { product_name_en: productNameEn } : {}),
-        ...(genericName ? { generic_name: genericName } : {}),
-        quantity: typeof product.quantity === 'string' ? product.quantity.trim() : '',
-        brands: typeof product.brands === 'string' ? product.brands.trim() : '',
-        categories_tags: compactCategoryTags(product.categories_tags),
-      }
+      if (cacheClient) await cacheClient.writeFound(digits, cachePayload, FOUND_TTL_MS)
 
-      if (cacheClient) await cacheClient.writeFound(digits, normalized, FOUND_TTL_MS)
-
+      const responseProduct = rowToProduct(cachePayload)
       res.setHeader('X-Forage-Cache', cacheStatusHeader)
       res.setHeader('Cache-Control', 'private, max-age=3600')
-      return res.status(200).json({ found: true, product: normalized })
+      return res.status(200).json({ found: true, product: responseProduct })
     } catch {
       return serveStaleOrFail(503, {
         found: false,

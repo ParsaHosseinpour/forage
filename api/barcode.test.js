@@ -11,6 +11,23 @@ const AUTH_401 = async () => ({
   message: 'Missing or invalid token',
 })
 
+const EXPECTED_FIELDS = [
+  'code',
+  'product_name',
+  'product_name_en',
+  'generic_name',
+  'brands',
+  'quantity',
+  'categories_tags',
+  'nutriscore_grade',
+  'nova_group',
+  'nutriments',
+  'allergens_tags',
+  'additives_tags',
+  'ingredients_text',
+  'image_front_small_url',
+].join(',')
+
 function mockReq({
   method = 'GET',
   query = {},
@@ -126,16 +143,18 @@ describe('api/barcode', () => {
     },
   )
 
-  it('serves fresh found cache hits without calling upstream or consuming upstream quota', async () => {
-    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+  it('serves fresh found cache hits (including image_url) without calling upstream or consuming upstream quota', async () => {
+    const nowMs = Date.parse('2026-12-27T12:00:00Z')
     const cache = createMockCache({
       '3017620422003': {
         code: '3017620422003',
         status: 'found',
         product_name: 'Nutella',
         product_name_en: 'Nutella',
+        generic_name: 'Hazelnut spread',
         quantity: '400 g',
         brands: 'Ferrero',
+        image_front_small_url: 'https://images.openfoodfacts.org/images/nutella.jpg',
         categories_tags: ['en:spreads'],
         expires_at: new Date(nowMs + 86_400_000).toISOString(),
       },
@@ -165,9 +184,11 @@ describe('api/barcode', () => {
         code: '3017620422003',
         product_name: 'Nutella',
         product_name_en: 'Nutella',
+        generic_name: 'Hazelnut spread',
         quantity: '400 g',
         brands: 'Ferrero',
         categories_tags: ['en:spreads'],
+        image_url: 'https://images.openfoodfacts.org/images/nutella.jpg',
       },
     })
     expect(cache.touchHit).toHaveBeenCalledWith('3017620422003')
@@ -176,7 +197,7 @@ describe('api/barcode', () => {
   })
 
   it('serves fresh negative cache hits with 404 and X-Forage-Cache: negative-hit', async () => {
-    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const nowMs = Date.parse('2026-12-27T12:00:00Z')
     const cache = createMockCache({
       '00000000': {
         code: '00000000',
@@ -204,7 +225,7 @@ describe('api/barcode', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('queries Open Food Facts v3 on miss, prioritizes English tags (max 25), and caches 30 days', async () => {
+  it('queries OFF v3 with shared nutrition fields on miss, caches full snapshot for 30 days, and returns compact Forage shape', async () => {
     const cache = createMockCache()
     const noisyTags = [
       ...Array.from({ length: 24 }, (_, i) => `fr:tag-${i}`),
@@ -225,7 +246,14 @@ describe('api/barcode', () => {
           generic_name: 'Hazelnut spread',
           quantity: '400 g',
           brands: 'Ferrero',
+          image_front_small_url: 'https://images.openfoodfacts.org/images/nutella.jpg',
           categories_tags: noisyTags,
+          allergens_tags: ['en:milk', 'en:nuts'],
+          additives_tags: ['en:e322'],
+          nutriscore_grade: 'E',
+          nova_group: 4,
+          nutriments: { 'energy-kcal_100g': 539, sugars_100g: 56.3 },
+          ingredients_text: 'Sugar, palm oil, hazelnuts',
         },
       }),
     })
@@ -235,7 +263,7 @@ describe('api/barcode', () => {
     await handler(mockReq({ query: { code: '3017620422003' } }), res)
 
     expect(fetchImpl).toHaveBeenCalledWith(
-      'https://world.openfoodfacts.org/api/v3/product/3017620422003?fields=product_name,product_name_en,generic_name,quantity,brands,categories_tags,code',
+      `https://world.openfoodfacts.org/api/v3/product/3017620422003?fields=${EXPECTED_FIELDS}`,
       expect.objectContaining({
         method: 'GET',
         headers: expect.objectContaining({
@@ -250,7 +278,25 @@ describe('api/barcode', () => {
     expect(res.body.found).toBe(true)
     expect(res.body.product.categories_tags).toHaveLength(25)
     expect(res.body.product.categories_tags.slice(0, 2)).toEqual(['en:spreads', 'en:sweet-spreads'])
-    expect(cache.writeFound).toHaveBeenCalledWith('3017620422003', res.body.product, FOUND_TTL_MS)
+    expect(res.body.product.image_url).toBe('https://images.openfoodfacts.org/images/nutella.jpg')
+    expect(res.body.product.nutriments).toBeUndefined()
+
+    // Full nutrition snapshot written to shared cache for Forage Check
+    expect(cache.writeFound).toHaveBeenCalledWith(
+      '3017620422003',
+      expect.objectContaining({
+        code: '3017620422003',
+        product_name: 'Nutella',
+        image_front_small_url: 'https://images.openfoodfacts.org/images/nutella.jpg',
+        allergens_tags: ['en:milk', 'en:nuts'],
+        additives_tags: ['en:e322'],
+        nutriscore_grade: 'e',
+        nova_group: 4,
+        nutriments: { 'energy-kcal_100g': 539, sugars_100g: 56.3 },
+        ingredients_text: 'Sugar, palm oil, hazelnuts',
+      }),
+      FOUND_TTL_MS,
+    )
   })
 
   it('negative-caches 404 and blank-name responses for 7 days', async () => {
@@ -278,8 +324,8 @@ describe('api/barcode', () => {
     }
   })
 
-  it('serves stale found product on upstream 503, 429, network error, or upstream rate limit full', async () => {
-    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+  it('serves stale found product on upstream 503, 429, timeout, network error, or upstream rate limit full', async () => {
+    const nowMs = Date.parse('2026-12-27T12:00:00Z')
     const expiredRow = {
       code: '3017620422003',
       status: 'found',
@@ -290,6 +336,7 @@ describe('api/barcode', () => {
       expires_at: new Date(nowMs - 1_000).toISOString(),
     }
 
+    const abortErr = Object.assign(new Error('timed out'), { name: 'AbortError' })
     const cases = [
       {
         fetchImpl: vi.fn().mockResolvedValue({ ok: false, status: 503 }),
@@ -297,6 +344,10 @@ describe('api/barcode', () => {
       },
       {
         fetchImpl: vi.fn().mockResolvedValue({ ok: false, status: 429 }),
+        upstreamLimiter: createRateLimiter({ maxRequests: 15, windowMs: 60_000 }),
+      },
+      {
+        fetchImpl: vi.fn().mockRejectedValue(abortErr),
         upstreamLimiter: createRateLimiter({ maxRequests: 15, windowMs: 60_000 }),
       },
       {
@@ -375,7 +426,7 @@ describe('api/barcode', () => {
   })
 
   it('enforces two-tier rate limits: upstream 15/min on misses while cached hits still succeed', async () => {
-    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const nowMs = Date.parse('2026-12-27T12:00:00Z')
     const cache = createMockCache({
       '3017620422003': {
         code: '3017620422003',
@@ -422,7 +473,7 @@ describe('api/barcode', () => {
   })
 
   it('enforces per-user rate limit (60/min) even on cache hits', async () => {
-    const nowMs = Date.parse('2026-12-25T12:00:00Z')
+    const nowMs = Date.parse('2026-12-27T12:00:00Z')
     const cache = createMockCache({
       '3017620422003': {
         code: '3017620422003',
