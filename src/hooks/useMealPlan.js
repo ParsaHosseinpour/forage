@@ -169,7 +169,10 @@ export function useMealPlan(userId, weekOffset = 0) {
     [userId, weekStart],
   )
   const hasStateForKey = state.key === currentKey
-  const slots = hasStateForKey ? state.slots : (cachedForKey?.slots ?? [])
+  const slots = useMemo(
+    () => (hasStateForKey ? state.slots : (cachedForKey?.slots ?? [])),
+    [hasStateForKey, state.slots, cachedForKey],
+  )
   const savedAt = hasStateForKey ? state.savedAt : (cachedForKey?.savedAt ?? null)
   const fromCache = hasStateForKey ? state.fromCache : Boolean(cachedForKey && isOffline())
   const error = hasStateForKey ? state.error : null
