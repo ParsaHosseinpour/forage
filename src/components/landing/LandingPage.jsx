@@ -288,6 +288,14 @@ export default function LandingPage() {
             >
               Source
             </a>
+            <a
+              href="https://pingjar.vercel.app/status/forage"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[15px] font-bold underline underline-offset-4"
+            >
+              Status
+            </a>
             <Link to="/login" className="text-[15px] font-bold underline underline-offset-4">Sign in</Link>
           </div>
         </div>

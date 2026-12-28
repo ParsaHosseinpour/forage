@@ -4,6 +4,8 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 
 **Live:** https://forages.cv
 
+[![Forage Status](https://pingjar.vercel.app/api/badge/forage)](https://pingjar.vercel.app/status/forage)
+
 ![Forage launch preview — smart paste with expiry dates, global recipe search, hands-free Cook mode, shopping to fridge, and meal planning](docs/forage-launch.gif)
 
 ---
@@ -39,6 +41,14 @@ Log what's in your fridge, find recipes you can actually cook with it, close the
 - **One-tap Add to Forage:** shares the same Forage Supabase account and `public.fridge_items` table when you choose to add a scanned item to your fridge.
 - **Shared nutrition cache:** both apps read and populate the same non-personal `public.product_nutrition_cache` table (30-day TTL for hits, 7-day TTL for misses, stale fallback on upstream errors) to cut duplicate API calls.
 - **Private by default:** scan history and stats stay strictly in your browser (`localStorage`), with no ads, no trackers, and no third-party analytics. Informational only — always check the physical package for allergies and dietary needs.
+
+---
+
+## More open-source apps by Parsa Hosseinpour
+
+- **[Forage](https://forages.cv)** ([GitHub](https://github.com/ParsaHosseinpour/forage)) — fridge-to-table recipe PWA (850+ verified recipes)
+- **[Forage Check](https://check.forages.cv)** ([GitHub](https://github.com/ParsaHosseinpour/forage-check)) — label-checking companion PWA sharing Forage's Supabase project and fridge list
+- **[PingJar](https://pingjar.vercel.app)** ([GitHub](https://github.com/ParsaHosseinpour/PingJar)) — standalone open-source uptime monitoring & public status pages (AGPL-3.0)
 
 ---
 

@@ -182,6 +182,7 @@ export default function PrivacyPage({ user = null }) {
             <li><strong>Grocery search links</strong> (Instacart and Amazon), which only open when you click them. Forage does not load those retailers’ scripts or run their trackers.</li>
             <li><strong>AI agents you authorize</strong> (optional, such as Claude or ChatGPT), only if you connect them via OAuth 2.1 on <code>/oauth/consent</code>.</li>
             <li><strong>Your browser’s speech provider</strong> (only if you turn on Voice commands in Cook Mode), which handles speech-to-text recognition according to your browser vendor’s privacy policy.</li>
+            <li><strong>PingJar</strong> (<a href="https://pingjar.vercel.app/status/forage" target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2" style={{ color: 'var(--brand)' }}>public status page</a>) is a separate, isolated uptime monitor that only checks the public <code>https://forages.cv/api/health</code> endpoint. It does <strong>not</strong> share Forage’s database, Supabase project, auth accounts, or user data (only Forage Check shares those with Forage).</li>
           </ul>
         </Section>
 
