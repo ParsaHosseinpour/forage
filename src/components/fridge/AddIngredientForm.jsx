@@ -250,6 +250,7 @@ function BulkForm({ onAdd, onClose }) {
                   />
                   {/* Unit */}
                   <select
+                    aria-label={`Unit for ${item.name || 'item'}`}
                     className="w-20 text-sm bg-white border rounded-lg px-1.5 py-1.5"
                     style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
                     value={item.unit ?? ''}
@@ -259,6 +260,8 @@ function BulkForm({ onAdd, onClose }) {
                   </select>
                   {/* Remove */}
                   <button
+                    type="button"
+                    aria-label={`Remove ${item.name || 'item'}`}
                     onClick={() => removeParsed(idx)}
                     className="p-1.5 rounded-lg hover:bg-red-50 transition-colors flex-shrink-0"
                     style={{ color: 'var(--danger)' }}

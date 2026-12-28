@@ -200,9 +200,11 @@ function HistoryCard({ entry, cookCount, onRemove, onRatingChange, onMealTypeCha
             <RotateCcw size={12} /> Cook again
           </button>
           <button
+            type="button"
             onClick={(e) => { e.preventDefault(); onRemove(entry.id) }}
             className="p-1.5 rounded-lg transition-colors ml-1"
             style={{ color: 'var(--ink-muted)' }}
+            aria-label={`Remove ${recipe.title ?? 'meal'} from history`}
             title="Remove"
           >
             <Trash2 size={13} />

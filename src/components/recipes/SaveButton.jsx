@@ -6,7 +6,9 @@ export default function SaveButton({ saved, onClick, size = 'md', className = ''
 
   return (
     <button
+      type="button"
       onClick={(e) => { e.stopPropagation(); onClick() }}
+      aria-label={saved ? 'Remove from saved' : 'Save recipe'}
       title={saved ? 'Remove from saved' : 'Save recipe'}
       aria-pressed={saved}
       className={`flex items-center justify-center rounded-full border-2 transition-colors duration-100 ${className}`}

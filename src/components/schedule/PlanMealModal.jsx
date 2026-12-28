@@ -225,7 +225,7 @@ export default function PlanMealModal({
               placeholder="Search recipes to add…"
               aria-label="Search recipes to add"
               autoFocus
-              className="w-full h-10 pl-10 pr-9 rounded-full text-sm border-[1.5px] focus:outline-none focus-visible:ring-2"
+              className="w-full h-10 pl-10 pr-9 rounded-full text-sm border-[1.5px] focus:outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--saffron)]"
               style={{
                 background: 'var(--bg)',
                 borderColor: 'var(--ink)',
