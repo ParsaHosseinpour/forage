@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import { Clock, ExternalLink, Share2, Check, ChevronLeft, ChefHat, Play } from 'lucide-react'
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { copyToClipboard } from '../../lib/shoppingLinks'
+import { applyRouteSeo } from '../../lib/seo'
 import { useFridge } from '../../hooks/useFridge'
 import { usePantry } from '../../hooks/usePantry'
 import { useSavedRecipes } from '../../hooks/useSavedRecipes'
@@ -349,10 +350,12 @@ export default function SharedRecipePage({ user }) {
   const isLoading = isValidId && (state.loading || state.id !== id)
 
   useEffect(() => {
-    if (activeRecipe?.title) {
+    if (activeRecipe?.title && !activeRecipe._hidden && activeRecipe._qualityScore !== 0) {
       document.title = `${activeRecipe.title} · Forage`
+      applyRouteSeo(null, { canonicalPathOverride: `/r/${activeRecipe.id}` })
     } else if (!isLoading) {
       document.title = 'Recipe · Forage'
+      applyRouteSeo(null, { canonicalPathOverride: null, robots: 'noindex, nofollow' })
     }
   }, [activeRecipe, isLoading])
 

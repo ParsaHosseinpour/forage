@@ -1,6 +1,7 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
+import { applyRouteSeo } from './lib/seo'
 import LandingPage from './components/landing/LandingPage'
 import OfflineBanner from './components/ui/OfflineBanner'
 import CookieBanner from './components/ui/CookieBanner'
@@ -28,6 +29,10 @@ function LazyCookieSettingsModal() {
 function AppRoutes() {
   const { pathname } = useLocation()
   const { user, loading, passwordRecovery, clearPasswordRecovery } = useAuth(pathname)
+
+  useEffect(() => {
+    applyRouteSeo(passwordRecovery ? '/reset-password' : pathname)
+  }, [pathname, passwordRecovery])
 
   if (loading) {
     return <LoadingScreen subtitle="Opening your kitchen…" />

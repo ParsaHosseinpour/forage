@@ -6,6 +6,8 @@ Disallow: /saved
 Disallow: /schedule
 Disallow: /history
 Disallow: /profile
+Disallow: /login
+Disallow: /oauth/
 Disallow: /reset-password
 
 Sitemap: https://forages.cv/sitemap.xml
