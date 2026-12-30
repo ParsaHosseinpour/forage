@@ -1,4 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises'
+import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
 import {
   cleanRecipeTitle,
@@ -16,6 +18,7 @@ const USER_AGENT = 'Forage/1.0 (+https://forages.cv; recipe-clipper)'
 
 const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa']
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const ALLOWED_PORTS = new Set(['', '80', '443'])
 
 export class RecipeImportError extends Error {
   constructor(status, code, message) {
@@ -35,6 +38,7 @@ function isBlockedIPv4Octets(a, b, c) {
   if (a === 169 && b === 254) return true                 // 169.254.0.0/16 (link-local / metadata)
   if (a === 172 && b >= 16 && b <= 31) return true        // 172.16.0.0/12 (RFC 1918)
   if (a === 192 && b === 0 && (c === 0 || c === 2)) return true // 192.0.0.0/24, TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return true      // 192.88.99.0/24 (6to4 relay anycast)
   if (a === 192 && b === 168) return true                 // 192.168.0.0/16 (RFC 1918)
   if (a === 198 && (b === 18 || b === 19)) return true    // 198.18.0.0/15 (benchmarking)
   if (a === 198 && b === 51 && c === 100) return true     // TEST-NET-2
@@ -79,17 +83,32 @@ export function isPrivateOrReservedIp(rawIp) {
   if (family === 6) {
     const g = expandIPv6(ip)
     if (!g) return true
-    const allZeroFirst7 = g.slice(0, 7).every((x) => x === 0)
-    if (allZeroFirst7 && (g[7] === 0 || g[7] === 1)) return true        // :: or ::1
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+      // ::/96 (unspecified ::, loopback ::1, deprecated IPv4-compatible IPv6)
+      return true
+    }
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+      // ::ffff:0:0:0/96 (IPv4-translated, RFC 2765)
+      return true
+    }
     if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
       // ::ffff:0:0/96 IPv4-mapped IPv6
       return isBlockedIPv4Octets((g[6] >> 8) & 0xff, g[6] & 0xff, (g[7] >> 8) & 0xff, g[7] & 0xff)
     }
-    if (g[0] === 0x0064 && g[1] === 0xff9b) return true                  // NAT64
+    if (g[0] === 0x0064 && g[1] === 0xff9b) return true                  // 64:ff9b::/96 & 64:ff9b:1::/48 (NAT64)
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true // 100::/64 (discard-only)
+    if (g[0] === 0x2001 && g[1] === 0x0000) return true                  // 2001::/32 (Teredo)
+    if (g[0] === 0x2001 && g[1] === 0x0002 && g[2] === 0x0000) return true // 2001:2::/48 (benchmarking)
+    if (g[0] === 0x2001 && (g[1] & 0xfff0) === 0x0010) return true       // 2001:10::/28 (ORCHID)
+    if (g[0] === 0x2001 && (g[1] & 0xfff0) === 0x0020) return true       // 2001:20::/28 (ORCHIDv2)
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true                  // 2001:db8::/32 (documentation)
+    if (g[0] === 0x2002) return true                                     // 2002::/16 (6to4)
+    if (g[0] === 0x3fff && (g[1] & 0xf000) === 0x0000) return true       // 3fff::/20 (documentation, RFC 9637)
+    if (g[0] === 0x5f00) return true                                     // 5f00::/16 (SRv6 SIDs)
     if ((g[0] & 0xfe00) === 0xfc00) return true                          // fc00::/7 (unique local)
     if ((g[0] & 0xffc0) === 0xfe80) return true                          // fe80::/10 (link-local)
+    if ((g[0] & 0xffc0) === 0xfec0) return true                          // fec0::/10 (deprecated site-local)
     if ((g[0] & 0xff00) === 0xff00) return true                          // ff00::/8 (multicast)
-    if (g[0] === 0x2001 && g[1] === 0x0db8) return true                  // documentation
     return false
   }
   return true
@@ -135,6 +154,10 @@ export function parseAndValidateUrl(raw) {
     throw new RecipeImportError(400, 'invalid_url', 'Only http:// and https:// recipe links are supported.')
   }
 
+  if (!ALLOWED_PORTS.has(parsed.port)) {
+    throw new RecipeImportError(400, 'blocked_url', 'Only standard web ports (80 and 443) are allowed.')
+  }
+
   if (parsed.username || parsed.password) {
     throw new RecipeImportError(400, 'blocked_url', 'URLs with embedded credentials are not allowed.')
   }
@@ -169,29 +192,118 @@ export function parseAndValidateUrl(raw) {
   return parsed
 }
 
-/** Validate both URL syntax and every resolved DNS address (SSRF guard). */
-export async function assertPublicUrl(raw, { lookupImpl = dnsLookup } = {}) {
+/** Build a Node socket `lookup` function pinned strictly to pre-validated DNS records. */
+export function createPinnedLookup(records) {
+  const pinned = (Array.isArray(records) ? records : [])
+    .map((rec) => {
+      const address = String(rec?.address || '').trim()
+      const family = Number(rec?.family) || net.isIP(address)
+      return { address, family }
+    })
+    .filter((rec) => rec.address && (rec.family === 4 || rec.family === 6))
+
+  if (pinned.length === 0) {
+    throw new RecipeImportError(422, 'unreachable_host', 'Could not resolve that website address.')
+  }
+
+  return function pinnedLookup(_hostname, options, callback) {
+    const cb = typeof options === 'function' ? options : callback
+    const opts = typeof options === 'object' && options !== null ? options : {}
+    if (opts.all) {
+      const requested = opts.family === 4 || opts.family === 6
+        ? pinned.filter((r) => r.family === opts.family)
+        : pinned
+      if (requested.length === 0) {
+        const err = new Error('No validated IP address available for requested address family.')
+        err.code = 'ENOTFOUND'
+        cb(err)
+        return
+      }
+      cb(null, requested.map((r) => ({ address: r.address, family: r.family })))
+      return
+    }
+    const choice = opts.family === 4 || opts.family === 6
+      ? pinned.find((r) => r.family === opts.family)
+      : pinned[0]
+    if (!choice) {
+      const err = new Error('No validated IP address available for requested address family.')
+      err.code = 'ENOTFOUND'
+      cb(err)
+      return
+    }
+    cb(null, choice.address, choice.family)
+  }
+}
+
+async function lookupWithTimeout(lookupImpl, host, { signal, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  if (signal?.aborted) {
+    throw new RecipeImportError(422, 'timeout', 'That website took too long to respond. Please try again.')
+  }
+  const effectiveTimeout = Math.max(1, Number(timeoutMs) || FETCH_TIMEOUT_MS)
+
+  let timer
+  let onAbort
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new RecipeImportError(422, 'timeout', 'That website took too long to respond. Please try again.'))
+    }, effectiveTimeout)
+    if (signal && typeof signal.addEventListener === 'function') {
+      onAbort = () => {
+        reject(new RecipeImportError(422, 'timeout', 'That website took too long to respond. Please try again.'))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+  })
+
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => lookupImpl(host, { all: true, verbatim: true })),
+      timeoutPromise,
+    ])
+  } catch (err) {
+    if (err instanceof RecipeImportError) throw err
+    throw new RecipeImportError(422, 'unreachable_host', 'Could not reach that website. Check the link and try again.')
+  } finally {
+    clearTimeout(timer)
+    if (signal && onAbort && typeof signal.removeEventListener === 'function') {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+}
+
+/** Resolve and validate URL syntax + every DNS record (returns parsed URL and pinned records). */
+export async function resolveAndValidatePublicUrl(
+  raw,
+  { lookupImpl = dnsLookup, signal, timeoutMs = FETCH_TIMEOUT_MS } = {},
+) {
   const parsed = parseAndValidateUrl(raw)
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
-  if (net.isIP(host) > 0) return parsed
-
-  let records
-  try {
-    records = await lookupImpl(host, { all: true, verbatim: true })
-  } catch {
-    throw new RecipeImportError(422, 'unreachable_host', 'Could not reach that website. Check the link and try again.')
+  const ipFamily = net.isIP(host)
+  if (ipFamily > 0) {
+    return { parsed, records: [{ address: host, family: ipFamily }] }
   }
+
+  const records = await lookupWithTimeout(lookupImpl, host, { signal, timeoutMs })
 
   if (!Array.isArray(records) || records.length === 0) {
     throw new RecipeImportError(422, 'unreachable_host', 'Could not resolve that website address.')
   }
 
+  const normalized = []
   for (const rec of records) {
-    if (isPrivateOrReservedIp(rec?.address)) {
+    const address = String(rec?.address || '').trim()
+    if (isPrivateOrReservedIp(address)) {
       throw new RecipeImportError(400, 'blocked_url', 'That link resolves to a private or blocked address.')
     }
+    normalized.push({ address, family: Number(rec?.family) || net.isIP(address) })
   }
 
+  return { parsed, records: normalized }
+}
+
+/** Validate both URL syntax and every resolved DNS address (SSRF guard). */
+export async function assertPublicUrl(raw, options = {}) {
+  const { parsed } = await resolveAndValidatePublicUrl(raw, options)
   return parsed
 }
 
@@ -204,73 +316,196 @@ async function readBodyCapped(response, maxBytes, controller) {
     }
   }
 
-  if (response.body && typeof response.body.getReader === 'function') {
-    const reader = response.body.getReader()
-    const chunks = []
-    let total = 0
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        total += value.byteLength
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => {})
-          controller.abort()
-          throw new RecipeImportError(422, 'page_too_large', 'That page is too large to import.')
-        }
-        chunks.push(value)
-      }
-    } finally {
-      reader.releaseLock?.()
-    }
-    const merged = new Uint8Array(total)
-    let offset = 0
-    for (const chunk of chunks) {
-      merged.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return new TextDecoder('utf-8', { fatal: false }).decode(merged)
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    throw new RecipeImportError(422, 'fetch_failed', 'Could not read that page safely.')
   }
 
-  const text = await response.text()
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
-    throw new RecipeImportError(422, 'page_too_large', 'That page is too large to import.')
+  const reader = response.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        controller.abort()
+        throw new RecipeImportError(422, 'page_too_large', 'That page is too large to import.')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
   }
-  return text
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(merged)
+}
+
+function requestHtmlPinned(parsed, records, { headers, signal, maxBytes, requestImpl }) {
+  const transport = requestImpl ?? (parsed.protocol === 'https:' ? https.request : http.request)
+  const lookup = createPinnedLookup(records)
+  const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (err, val) => {
+      if (settled) return
+      settled = true
+      if (signal && onAbort && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort)
+      }
+      if (err) reject(err)
+      else resolve(val)
+    }
+
+    const req = transport(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
+        port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: 'GET',
+        headers,
+        agent: false,
+        lookup,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0
+        const resHeaders = new Headers()
+        for (const [k, v] of Object.entries(res.headers || {})) {
+          if (v === undefined) continue
+          if (Array.isArray(v)) resHeaders.set(k, v.join(', '))
+          else resHeaders.set(k, String(v))
+        }
+
+        const isRedirect = REDIRECT_STATUSES.has(status)
+        const contentType = String(resHeaders.get('content-type') || '').toLowerCase()
+        const isHtml = contentType.includes('text/html') || contentType.includes('application/xhtml+xml')
+        if (isRedirect || status < 200 || status >= 300 || !isHtml) {
+          res.resume?.()
+          req.destroy?.()
+          finish(null, { status, ok: status >= 200 && status < 300, headers: resHeaders, html: '' })
+          return
+        }
+
+        const lenHeader = resHeaders.get('content-length')
+        if (lenHeader) {
+          const declared = Number(lenHeader)
+          if (Number.isFinite(declared) && declared > maxBytes) {
+            res.destroy?.()
+            req.destroy?.()
+            finish(new RecipeImportError(422, 'page_too_large', 'That page is too large to import.'))
+            return
+          }
+        }
+
+        const chunks = []
+        let total = 0
+        res.on('data', (chunk) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          total += buf.byteLength
+          if (total > maxBytes) {
+            res.destroy?.()
+            req.destroy?.()
+            finish(new RecipeImportError(422, 'page_too_large', 'That page is too large to import.'))
+            return
+          }
+          chunks.push(buf)
+        })
+        res.on('end', () => {
+          const merged = Buffer.concat(chunks, total)
+          finish(null, {
+            status,
+            ok: true,
+            headers: resHeaders,
+            html: new TextDecoder('utf-8', { fatal: false }).decode(merged),
+          })
+        })
+        res.on('error', () => {
+          finish(new RecipeImportError(422, 'fetch_failed', 'Could not load that page. Check the link or try another site.'))
+        })
+      },
+    )
+
+    const onAbort = () => {
+      req.destroy?.()
+      finish(new RecipeImportError(422, 'timeout', 'That website took too long to respond. Please try again.'))
+    }
+
+    if (signal?.aborted) {
+      onAbort()
+      return
+    }
+    if (signal && typeof signal.addEventListener === 'function') {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    req.on('error', (err) => {
+      if (err instanceof RecipeImportError) finish(err)
+      else finish(new RecipeImportError(422, 'fetch_failed', 'Could not load that page. Check the link or try another site.'))
+    })
+    req.end()
+  })
 }
 
 /**
- * Fetch an HTML page safely with SSRF checks on every redirect hop,
- * max 3 redirects, 6s timeout, HTML content-type check, and 2 MB cap.
+ * Fetch an HTML page safely with SSRF checks and pinned DNS on every redirect hop,
+ * max 3 redirects, 6s total timeout, HTML content-type check, and 2 MB cap.
  */
 export async function fetchHtmlSafely(
   rawUrl,
   {
-    fetchImpl = fetch,
+    fetchImpl,
+    requestImpl,
     lookupImpl = dnsLookup,
     maxRedirects = MAX_REDIRECTS,
     timeoutMs = FETCH_TIMEOUT_MS,
     maxBytes = MAX_RESPONSE_BYTES,
   } = {},
 ) {
-  let current = await assertPublicUrl(rawUrl, { lookupImpl })
   const controller = new AbortController()
+  const deadline = Date.now() + timeoutMs
+  const remainingMs = () => Math.max(1, deadline - Date.now())
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
+    let { parsed: current, records } = await resolveAndValidatePublicUrl(rawUrl, {
+      lookupImpl,
+      signal: controller.signal,
+      timeoutMs: remainingMs(),
+    })
+
+    const requestHeaders = {
+      'User-Agent': USER_AGENT,
+      Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Accept-Encoding': 'identity',
+    }
+
     for (let hop = 0; hop <= maxRedirects; hop++) {
       let res
       try {
-        res = await fetchImpl(current.toString(), {
-          method: 'GET',
-          redirect: 'manual',
-          signal: controller.signal,
-          headers: {
-            'User-Agent': USER_AGENT,
-            Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
-        })
+        if (fetchImpl) {
+          res = await fetchImpl(current.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: requestHeaders,
+          })
+        } else {
+          res = await requestHtmlPinned(current, records, {
+            requestImpl,
+            headers: requestHeaders,
+            signal: controller.signal,
+            maxBytes,
+          })
+        }
       } catch (err) {
         if (err instanceof RecipeImportError) throw err
         if (err?.name === 'AbortError') {
@@ -287,13 +522,22 @@ export async function fetchHtmlSafely(
         if (hop >= maxRedirects) {
           throw new RecipeImportError(422, 'too_many_redirects', 'That link redirected too many times.')
         }
-        let nextUrl
+        let nextParsed
         try {
-          nextUrl = new URL(location, current).toString()
+          nextParsed = new URL(location, current)
         } catch {
           throw new RecipeImportError(422, 'invalid_redirect', 'The website returned an invalid redirect.')
         }
-        current = await assertPublicUrl(nextUrl, { lookupImpl })
+        if (current.protocol === 'https:' && nextParsed.protocol === 'http:') {
+          throw new RecipeImportError(400, 'blocked_url', 'Redirects from HTTPS to HTTP are not allowed.')
+        }
+        const validated = await resolveAndValidatePublicUrl(nextParsed.toString(), {
+          lookupImpl,
+          signal: controller.signal,
+          timeoutMs: remainingMs(),
+        })
+        current = validated.parsed
+        records = validated.records
         continue
       }
 
@@ -318,7 +562,9 @@ export async function fetchHtmlSafely(
         throw new RecipeImportError(422, 'not_html', 'That link does not point to an HTML recipe page.')
       }
 
-      const html = await readBodyCapped(res, maxBytes, controller)
+      const html = fetchImpl
+        ? await readBodyCapped(res, maxBytes, controller)
+        : res.html
       return { html, finalUrl: current.toString() }
     }
 

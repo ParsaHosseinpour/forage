@@ -26,12 +26,24 @@ export function useFridge(userId) {
   const [error, setError]       = useState(null)
   const [savedAt, setSavedAt]   = useState(null)     // set while showing a saved copy, not live data
   const snapshotRef = useRef(snapshot)
+  const writeChainRef = useRef(Promise.resolve())
 
   const commit = useCallback((next) => {
     snapshotRef.current = next
     setSnapshot(next)
     writeCache(userId, 'fridge', next)
   }, [userId])
+
+  const getCurrentItems = useCallback(
+    () => applyOps(snapshotRef.current, readOutbox(userId).filter(o => o.type.startsWith('fridge/'))),
+    [userId],
+  )
+
+  const runSerialized = useCallback((fn) => {
+    const task = writeChainRef.current.then(fn, fn)
+    writeChainRef.current = task.catch(() => {})
+    return task
+  }, [])
 
   // Keep the queue in step with storage (this tab and others).
   useEffect(() => {
@@ -94,14 +106,24 @@ export function useFridge(userId) {
   // so they can never overtake an earlier offline change.
   const canGoDirect = () => !isOffline() && readOutbox(userId).length === 0
 
+  const applyUpdate = async (id, updates) => {
+    if (canGoDirect()) {
+      const { data, error } = await updateFridgeItem(id, updates)
+      if (!error) { commit(snapshotRef.current.map(i => (i.id === id ? data : i))); return data }
+      if (!isRetryable(error)) throw new Error(error.message)
+    }
+    enqueue(userId, { type: 'fridge/update', id, patch: updates })
+    return { ...getCurrentItems().find(i => i.id === id), ...updates, _pending: true }
+  }
+
   /**
    * Smart add: merge into an existing row for the same ingredient when the
    * units are compatible, otherwise insert. The decision lives in planAdd so
    * online and offline behave identically.
    */
-  const add = async (input) => {
-    const plan = planAdd(input, items)
-    if (plan.kind === 'merge') return update(plan.id, plan.patch)
+  const add = (input) => runSerialized(async () => {
+    const plan = planAdd(input, getCurrentItems())
+    if (plan.kind === 'merge') return applyUpdate(plan.id, plan.patch)
 
     const id = newId()               // the row keeps this id, so a retry can never duplicate it
     if (canGoDirect()) {
@@ -111,26 +133,18 @@ export function useFridge(userId) {
     }
     enqueue(userId, { type: 'fridge/insert', id, row: plan.row })
     return { id, user_id: userId, ...plan.row, _pending: true }
-  }
+  })
 
-  const remove = async (id) => {
+  const remove = (id) => runSerialized(async () => {
     if (canGoDirect()) {
       const { error } = await deleteFridgeItem(id)
       if (!error) { commit(snapshotRef.current.filter(i => i.id !== id)); return }
       if (!isRetryable(error)) throw new Error(error.message)
     }
     enqueue(userId, { type: 'fridge/delete', id })
-  }
+  })
 
-  const update = async (id, updates) => {
-    if (canGoDirect()) {
-      const { data, error } = await updateFridgeItem(id, updates)
-      if (!error) { commit(snapshotRef.current.map(i => (i.id === id ? data : i))); return data }
-      if (!isRetryable(error)) throw new Error(error.message)
-    }
-    enqueue(userId, { type: 'fridge/update', id, patch: updates })
-    return { ...items.find(i => i.id === id), ...updates, _pending: true }
-  }
+  const update = (id, updates) => runSerialized(() => applyUpdate(id, updates))
 
   return {
     items, loading, error, add, remove, update, reload: load,

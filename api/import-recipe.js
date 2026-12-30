@@ -58,7 +58,7 @@ export function createImportRecipeHandler({
 } = {}) {
   return async function handler(req, res) {
     applyCorsHeaders(res, req)
-    res.setHeader('Vary', 'Authorization')
+    res.setHeader('Vary', 'Origin, Authorization')
     res.setHeader('Cache-Control', 'no-store')
 
     if (req.method === 'OPTIONS') {
@@ -74,7 +74,8 @@ export function createImportRecipeHandler({
     }
 
     const clientIp = getClientIp(req)
-    const authGate = authFailLimiter.check(clientIp)
+    // Reserve synchronously before awaiting authenticate() so concurrent bursts cannot bypass the cap.
+    const authGate = authFailLimiter.consume(clientIp)
     if (!authGate.allowed) {
       res.setHeader('Retry-After', String(authGate.retryAfterSec))
       return res.status(429).json({
@@ -83,17 +84,25 @@ export function createImportRecipeHandler({
       })
     }
 
-    const auth = await authenticate(req)
+    let auth
+    try {
+      auth = await authenticate(req)
+    } catch (err) {
+      authFailLimiter.release?.(clientIp, authGate.ticket)
+      throw err
+    }
     if (!auth.ok) {
       if (auth.status === 401) {
-        authFailLimiter.consume(clientIp)
         res.setHeader('WWW-Authenticate', 'Bearer realm="Forage"')
+      } else {
+        authFailLimiter.release?.(clientIp, authGate.ticket)
       }
       return res.status(auth.status).json({
         error: auth.error,
         message: auth.status === 401 ? 'Please sign in to import recipes.' : auth.message,
       })
     }
+    authFailLimiter.release?.(clientIp, authGate.ticket)
 
     const userGate = userLimiter.consume(auth.user?.id || clientIp)
     if (!userGate.allowed) {

@@ -101,7 +101,8 @@ export function createMcpHandler({
     }
 
     const clientIp = getClientIp(req)
-    const ipGate = authFailLimiter.check(clientIp)
+    // Reserve synchronously before awaiting authenticate() so concurrent bursts cannot bypass the cap.
+    const ipGate = authFailLimiter.consume(clientIp)
     if (!ipGate.allowed) {
       res.setHeader('Retry-After', String(ipGate.retryAfterSec))
       return res.status(429).json({
@@ -110,9 +111,15 @@ export function createMcpHandler({
       })
     }
 
-    const auth = await authenticate(req)
+    let auth
+    try {
+      auth = await authenticate(req)
+    } catch (err) {
+      authFailLimiter.release?.(clientIp, ipGate.ticket)
+      throw err
+    }
     if (!auth.ok) {
-      if (auth.status === 401) authFailLimiter.consume(clientIp)
+      if (auth.status !== 401) authFailLimiter.release?.(clientIp, ipGate.ticket)
       if (auth.wwwAuthenticate) {
         res.setHeader('WWW-Authenticate', auth.wwwAuthenticate)
       }
@@ -121,6 +128,7 @@ export function createMcpHandler({
         error_description: auth.message,
       })
     }
+    authFailLimiter.release?.(clientIp, ipGate.ticket)
 
     const userGate = userLimiter.consume(auth.user?.id || clientIp)
     if (!userGate.allowed) {

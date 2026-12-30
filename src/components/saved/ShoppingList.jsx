@@ -499,10 +499,10 @@ export default function ShoppingList({
 
       {/* Per-recipe sections */}
       <div className="space-y-3">
-        {[...byRecipe.entries()].map(([title, ingredients], sectionIndex) => (
+        {[...byRecipe.entries()].map(([sectionKey, ingredients], sectionIndex) => (
           <RecipeSection
-            key={title}
-            title={title}
+            key={sectionKey}
+            title={ingredients?.[0]?._recipeLabel || sectionKey}
             sectionIndex={sectionIndex}
             ingredients={ingredients}
             isChecked={isChecked}

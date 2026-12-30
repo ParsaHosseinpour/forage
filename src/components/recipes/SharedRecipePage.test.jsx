@@ -158,4 +158,20 @@ describe('SharedRecipePage', () => {
     expect(await screen.findByRole('heading', { name: 'Temporarily unavailable' })).toBeInTheDocument()
     expect(screen.queryByText(/18 tsp salt/i)).not.toBeInTheDocument()
   })
+
+  it('does not render unsafe javascript: source links or non-https image URLs', async () => {
+    getRecipeDetails.mockResolvedValueOnce({
+      detail: {
+        ...mockRecipe,
+        image: 'javascript:alert(1)',
+        sourceUrl: 'javascript:alert(2)',
+      },
+    })
+
+    renderSharedRoute('/r/1')
+
+    expect(await screen.findByRole('heading', { name: 'Ghormeh Sabzi' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Source/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Ghormeh Sabzi' })).not.toBeInTheDocument()
+  })
 })

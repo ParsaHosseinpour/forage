@@ -150,4 +150,26 @@ describe('findRecipesInDb pagination', () => {
     expect(selectMock).toHaveBeenCalledWith('*', { count: 'exact', head: true })
     expect(orMock).toHaveBeenCalledWith('quality_score.is.null,quality_score.gt.0')
   })
+
+  it('clears stale _inFridge and usedIngredients badges when fridge is emptied', async () => {
+    const { refreshRecipeMatch } = await import('./recipeDb')
+    const staleRecipe = {
+      id: 42,
+      title: 'Garlic Eggs',
+      extendedIngredients: [
+        { name: 'eggs', original: '2 eggs', amount: 2, unit: '', _inFridge: true },
+        { name: 'garlic', original: '2 cloves garlic', amount: 2, unit: 'clove', _inFridge: true },
+      ],
+      usedIngredients: [{ name: 'eggs' }, { name: 'garlic' }],
+      missedIngredients: [],
+      usedIngredientCount: 2,
+      missedIngredientCount: 0,
+    }
+
+    const refreshed = refreshRecipeMatch(staleRecipe, [])
+    expect(refreshed.usedIngredientCount).toBe(0)
+    expect(refreshed.missedIngredientCount).toBe(2)
+    expect(refreshed.usedIngredients).toEqual([])
+    expect(refreshed.extendedIngredients.every(i => i._inFridge === false)).toBe(true)
+  })
 })

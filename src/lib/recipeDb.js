@@ -264,9 +264,10 @@ export function dbRowToRecipe(row, searchIngredients = [], { fridgeItems = null,
  * from when the recipe was originally saved.
  */
 export function refreshRecipeMatch(recipe, currentFridgeIngredients) {
-  if (!recipe || !currentFridgeIngredients?.length) return recipe
+  if (!recipe) return recipe
   const ings = recipe.extendedIngredients ?? []
   if (!ings.length) return recipe
+  const searchList = Array.isArray(currentFridgeIngredients) ? currentFridgeIngredients : []
 
   const refreshed = ings.map(ing => {
     const parsed = parseIngredientLine(ing.original || ing.name || '')
@@ -276,7 +277,7 @@ export function refreshRecipeMatch(recipe, currentFridgeIngredients) {
       name,
       unit: ing.unit || parsed.unit || '',
       amount: ing.amount ?? parsed.amount ?? null,
-      _inFridge: fridgeContains(name, currentFridgeIngredients),
+      _inFridge: searchList.length > 0 ? fridgeContains(name, searchList) : false,
     }
   })
   const used   = refreshed.filter(i => i._inFridge)

@@ -92,14 +92,33 @@ export const resendConfirmationEmail = (email, captchaToken) =>
     },
   })
 
+// ─── Pagination helper (avoids PostgREST's 1,000-row silent cap) ────────────
+
+async function fetchAllRows(makeQuery, { pageSize = 500, maxRows = 2000 } = {}) {
+  const all = []
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const q = makeQuery()
+    const end = Math.min(offset + pageSize - 1, maxRows - 1)
+    const { data, error } = await (typeof q?.range === 'function' ? q.range(offset, end) : q)
+    if (error) return { data: null, error }
+    const chunk = Array.isArray(data) ? data : []
+    all.push(...chunk)
+    if (typeof q?.range !== 'function' || chunk.length < end - offset + 1) break
+  }
+  return { data: all, error: null }
+}
+
 // ─── Fridge helpers ──────────────────────────────────────────────────────────
 
 export const getFridgeItems = (userId) =>
-  supabase
-    .from('fridge_items')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
+  fetchAllRows(
+    () => supabase
+      .from('fridge_items')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
+    { maxRows: 500 },
+  )
 
 export const addFridgeItem = (item) =>
   supabase
@@ -147,11 +166,14 @@ export const setCachedRecipes = (ingredientsHash, recipesJson) =>
 // ─── Saved recipes helpers ───────────────────────────────────────────────────
 
 export const getSavedRecipes = (userId) =>
-  supabase
-    .from('saved_recipes')
-    .select('*')
-    .eq('user_id', userId)
-    .order('saved_at', { ascending: false })
+  fetchAllRows(
+    () => supabase
+      .from('saved_recipes')
+      .select('*')
+      .eq('user_id', userId)
+      .order('saved_at', { ascending: false }),
+    { maxRows: 500 },
+  )
 
 export const saveRecipe = (userId, recipeId, recipeJson) =>
   supabase
@@ -171,21 +193,27 @@ export const unsaveRecipe = (userId, recipeId) =>
     .eq('recipe_id', recipeId)
 
 export const getSavedIds = async (userId) => {
-  const { data } = await supabase
-    .from('saved_recipes')
-    .select('recipe_id')
-    .eq('user_id', userId)
+  const { data } = await fetchAllRows(
+    () => supabase
+      .from('saved_recipes')
+      .select('recipe_id')
+      .eq('user_id', userId),
+    { maxRows: 500 },
+  )
   return new Set((data ?? []).map(r => r.recipe_id))
 }
 
 // ─── Private imported recipes helpers (Step 37) ──────────────────────────────
 
 export const getUserRecipes = (userId) =>
-  supabase
-    .from('user_recipes')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
+  fetchAllRows(
+    () => supabase
+      .from('user_recipes')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
+    { maxRows: 250 },
+  )
 
 export const insertUserRecipe = (userId, recipe) =>
   supabase
@@ -211,10 +239,13 @@ export const deleteUserRecipe = (id) =>
 // ─── Shopping checks helpers ─────────────────────────────────────────────────
 
 export const getShoppingChecks = async (userId) => {
-  const { data } = await supabase
-    .from('shopping_checks')
-    .select('ingredient_name')
-    .eq('user_id', userId)
+  const { data } = await fetchAllRows(
+    () => supabase
+      .from('shopping_checks')
+      .select('ingredient_name')
+      .eq('user_id', userId),
+    { maxRows: 500 },
+  )
   return new Set((data ?? []).map(r => r.ingredient_name))
 }
 
@@ -258,11 +289,14 @@ export const setPantryStaples = (userId, staples) =>
 // ─── Cook history helpers ─────────────────────────────────────────────────────
 
 export const getCookHistory = (userId) =>
-  supabase
-    .from('cook_history')
-    .select('*')
-    .eq('user_id', userId)
-    .order('cooked_at', { ascending: false })
+  fetchAllRows(
+    () => supabase
+      .from('cook_history')
+      .select('*')
+      .eq('user_id', userId)
+      .order('cooked_at', { ascending: false }),
+    { pageSize: 500, maxRows: 2000 },
+  )
 
 export const addCookHistory = (userId, recipe, extra = {}) =>
   supabase
@@ -295,23 +329,29 @@ export const deleteCookHistory = (id) =>
 
 /** Get all slots for the current week (Monday-based) */
 export const getMealPlan = (userId, weekStart) =>
-  supabase
-    .from('meal_plan')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('week_start', weekStart)
-    .order('slot_day')
+  fetchAllRows(
+    () => supabase
+      .from('meal_plan')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('week_start', weekStart)
+      .order('slot_day'),
+    { maxRows: 500 },
+  )
 
 /** All slots from `fromWeek` to `toWeek` inclusive (both Monday ISO dates). */
 export const getMealPlanRange = (userId, fromWeek, toWeek) =>
-  supabase
-    .from('meal_plan')
-    .select('*')
-    .eq('user_id', userId)
-    .gte('week_start', fromWeek)
-    .lte('week_start', toWeek)
-    .order('week_start')
-    .order('slot_day')
+  fetchAllRows(
+    () => supabase
+      .from('meal_plan')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('week_start', fromWeek)
+      .lte('week_start', toWeek)
+      .order('week_start')
+      .order('slot_day'),
+    { maxRows: 500 },
+  )
 
 /** Insert several slots at once (used by "copy week"). */
 export const addMealPlanSlots = (rows) =>

@@ -27,12 +27,17 @@ const NAMED_ENTITIES = {
   hellip: '…',
 }
 
+function safeFromCodePoint(num, match) {
+  if (!Number.isInteger(num) || num < 0 || num > 0x10ffff) return match
+  return String.fromCodePoint(num)
+}
+
 export function decodeHtmlEntities(text) {
   if (!text) return ''
   return String(text)
     .replace(/&([a-z]+);/gi, (match, name) => NAMED_ENTITIES[name.toLowerCase()] ?? match)
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (match, dec) => safeFromCodePoint(Number(dec), match))
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex) => safeFromCodePoint(parseInt(hex, 16), match))
 }
 
 /** Decode HTML entities and trim truncated dangling parentheticals like " (Adopted". */
@@ -117,17 +122,20 @@ const UNIT_PATTERN = Object.keys(UNIT_CANONICAL)
 // Check hyphenated mixed numbers ("2-1/2 cups") BEFORE range matching ("1 -2 tsp").
 const HYPHEN_MIXED_RE = /^(\d+)\s*[-–—]\s*(\d+\/\d+|[½¼¾⅓⅔⅛])\s*/
 const PACK_UNIT_PATTERN = 'fl\\s+oz|g|gm|gms|grams?|kg|ml|l|oz|ozs|ounces?|lb|lbs|pounds?'
+const CONTAINER_WORD = '(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)'
+const OPTIONAL_CONTAINERS = `(?:${CONTAINER_WORD}(?:\\s+${CONTAINER_WORD}){0,2}\\s*)?`
+const REQUIRED_CONTAINERS = `${CONTAINER_WORD}(?:\\s+${CONTAINER_WORD}){0,2}\\s+`
 // e.g. "2 400g Cans Can of chickpeas", "3 400g Cans Chopped Tomatoes", "1 – 14-ounce can Condensed Milk"
-// Deliberately avoids multiplying ranges like "1-2 oz chocolate".
+// Deliberately avoids multiplying ranges like "1-2 oz chocolate" and avoids nested quantifiers (ReDoS-safe).
 const PACK_COUNT_SIZE_RE = new RegExp(
-  `^(\\d+(?:\\.\\d+)?)\\s+(?:[-–—]\\s*)?(\\d+(?:\\.\\d+)?)(?:-(${PACK_UNIT_PATTERN})\\b\\.?\\s*(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\\s*)*|\\s*(${PACK_UNIT_PATTERN})\\b\\.?\\s+(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\\s+)+)(?:of\\s+)?(.+)$`,
+  `^(\\d+(?:\\.\\d+)?)\\s+(?:[-–—]\\s*)?(\\d+(?:\\.\\d+)?)(?:-(${PACK_UNIT_PATTERN})\\b\\.?\\s*${OPTIONAL_CONTAINERS}|\\s*(${PACK_UNIT_PATTERN})\\b\\.?\\s+${REQUIRED_CONTAINERS})(?:of\\s+)?(.+)$`,
   'i',
 )
 // e.g. "10 8-inch flour tortillas" — keep count (10) separate from dimension (8-inch)
 const COUNT_HYPHEN_DIM_RE = /^(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?\s*[-–—]\s*(?:inch|inches|in|cm|mm|foot|ft)\b.*)$/i
 // e.g. "8-ounce sliced mushrooms"
 const HYPHEN_UNIT_RE = new RegExp(
-  `^(\\d+(?:\\.\\d+)?)\\s*[-–—]\\s*(${PACK_UNIT_PATTERN})\\b\\.?\\s*(?:(?:cans?|tins?|jars?|bags?|boxes?|bottles?|packs?|packages?|packets?|pouches?)\\s*)*(?:of\\s+)?(.+)$`,
+  `^(\\d+(?:\\.\\d+)?)\\s*[-–—]\\s*(${PACK_UNIT_PATTERN})\\b\\.?\\s*${OPTIONAL_CONTAINERS}(?:of\\s+)?(.+)$`,
   'i',
 )
 const MEASURED_CONTAINER_UNITS = new Set(['g', 'kg', 'ml', 'L', 'oz', 'lb', 'fl oz'])

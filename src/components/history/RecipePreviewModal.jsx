@@ -4,6 +4,7 @@ import { getRecipeDetails } from '../../lib/recipeEngine'
 import { getMissingTier } from '../../lib/recipeUtils'
 import { useDialog } from '../../hooks/useDialog'
 import { formatFraction } from '../../lib/unitNorm'
+import { sanitizeHttpsUrl, sanitizeSourceUrl } from '../../lib/userRecipes'
 
 // Fraction formatter (shared with displayQty / formatQty)
 const DISCRETE = new Set(['piece','pieces','','egg','eggs','slice','slices','clove','cloves','bunch','bunches','can','cans'])
@@ -31,8 +32,11 @@ export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredien
 
   useEffect(() => {
     let cancelled = false
-    // If the snapshot already has full ingredient detail (DB recipe), use it directly
-    const hasDetail = recipeSnap._source === 'db' && recipeSnap.extendedIngredients?.length > 0
+    // If the snapshot already has full ingredient detail (DB or private user import), use it directly
+    const hasDetail =
+      recipeSnap._source === 'user' ||
+      recipeSnap._private ||
+      (recipeSnap._source === 'db' && recipeSnap.extendedIngredients?.length > 0)
     const fetch = hasDetail
       ? Promise.resolve({ detail: recipeSnap })
       : getRecipeDetails(recipeSnap.id)
@@ -52,6 +56,8 @@ export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredien
 
   const steps = detail?.analyzedInstructions?.[0]?.steps ?? []
   const servings = detail?.servings || recipeSnap.servings || 4
+  const safeImage = sanitizeHttpsUrl(recipeSnap.image)
+  const safeSourceUrl = sanitizeSourceUrl(detail?.sourceUrl)
 
   return (
     <div
@@ -76,10 +82,10 @@ export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredien
       >
         {/* Header */}
         <div className="flex items-start gap-4 px-6 pt-5 pb-4 flex-shrink-0">
-          {recipeSnap.image && (
+          {safeImage && (
             <div className="w-16 h-16 rounded-xl overflow-hidden flex-shrink-0"
                  style={{ background: 'var(--bg-sunk)' }}>
-              <img src={recipeSnap.image} alt={recipeSnap.title} className="w-full h-full object-cover" />
+              <img src={safeImage} alt={recipeSnap.title} className="w-full h-full object-cover" />
             </div>
           )}
           <div className="flex-1 min-w-0">
@@ -91,8 +97,8 @@ export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredien
                 <span className="flex items-center gap-1"><Clock size={11} /> {recipeSnap.readyInMinutes} min</span>
               )}
               <span className="flex items-center gap-1"><Users size={11} /> {servings} servings</span>
-              {detail?.sourceUrl && (
-                <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer"
+              {safeSourceUrl && (
+                <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer"
                    className="flex items-center gap-1 ml-auto hover:text-[var(--brand)]">
                   Source <ExternalLink size={10} />
                 </a>
@@ -176,8 +182,8 @@ export default function RecipePreviewModal({ recipe: recipeSnap, fridgeIngredien
                   </ol>
                 ) : (
                   <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
-                    {detail.sourceUrl
-                      ? <>Full instructions at <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer"
+                    {safeSourceUrl
+                      ? <>Full instructions at <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer"
                               className="underline" style={{ color: 'var(--brand)' }}>the source</a>.</>
                       : 'No instructions available for this recipe.'}
                   </p>

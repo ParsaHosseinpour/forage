@@ -86,6 +86,13 @@ function createMockCache(initial = {}) {
   }
 }
 
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
 describe('api/barcode', () => {
   it('rejects non-GET methods with 405 and Vary: Authorization', async () => {
     const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache: null, fetchImpl: vi.fn() })
@@ -125,6 +132,30 @@ describe('api/barcode', () => {
     expect(blocked.headers['cache-control']).toBe('no-store')
     expect(cache.read).not.toHaveBeenCalled()
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('caps concurrent unauthenticated bursts at authFailLimiter maxRequests', async () => {
+    const authSpy = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15))
+      return { ok: false, status: 401, error: 'unauthorized', message: 'Invalid token' }
+    })
+    const handler = createBarcodeHandler({
+      authenticate: authSpy,
+      cache: createMockCache(),
+      fetchImpl: vi.fn(),
+      authFailLimiter: createRateLimiter({ maxRequests: 2, windowMs: 60_000 }),
+    })
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => {
+        const res = mockRes()
+        return handler(mockReq({ query: { code: '3017620422003' }, authorization: '' }), res).then(() => res)
+      }),
+    )
+
+    expect(authSpy).toHaveBeenCalledTimes(2)
+    expect(results.filter((r) => r.statusCode === 401)).toHaveLength(2)
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(6)
   })
 
   it.each(['', 'abc', '1234567', '123456789012345', '30176204abc03'])(
@@ -234,29 +265,25 @@ describe('api/barcode', () => {
       'en:spreads',
       'de:duplicate-check',
     ]
-    const fetchImpl = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        status: 'success',
-        product: {
-          code: '3017620422003',
-          product_name: 'Nutella',
-          product_name_en: 'Nutella',
-          generic_name: 'Hazelnut spread',
-          quantity: '400 g',
-          brands: 'Ferrero',
-          image_front_small_url: 'https://images.openfoodfacts.org/images/nutella.jpg',
-          categories_tags: noisyTags,
-          allergens_tags: ['en:milk', 'en:nuts'],
-          additives_tags: ['en:e322'],
-          nutriscore_grade: 'E',
-          nova_group: 4,
-          nutriments: { 'energy-kcal_100g': 539, sugars_100g: 56.3 },
-          ingredients_text: 'Sugar, palm oil, hazelnuts',
-        },
-      }),
-    })
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({
+      status: 'success',
+      product: {
+        code: '3017620422003',
+        product_name: 'Nutella',
+        product_name_en: 'Nutella',
+        generic_name: 'Hazelnut spread',
+        quantity: '400 g',
+        brands: 'Ferrero',
+        image_front_small_url: 'https://images.openfoodfacts.org/images/nutella.jpg',
+        categories_tags: noisyTags,
+        allergens_tags: ['en:milk', 'en:nuts'],
+        additives_tags: ['en:e322'],
+        nutriscore_grade: 'E',
+        nova_group: 4,
+        nutriments: { 'energy-kcal_100g': 539, sugars_100g: 56.3 },
+        ingredients_text: 'Sugar, palm oil, hazelnuts',
+      },
+    }))
 
     const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache, fetchImpl })
     const res = mockRes()
@@ -304,11 +331,7 @@ describe('api/barcode', () => {
       ['00000000', vi.fn().mockResolvedValue({ ok: false, status: 404 })],
       [
         '12345678',
-        vi.fn().mockResolvedValue({
-          ok: true,
-          status: 200,
-          json: async () => ({ status: 'success', product: { code: '12345678', product_name: '   ' } }),
-        }),
+        vi.fn().mockResolvedValue(jsonResponse({ status: 'success', product: { code: '12345678', product_name: '   ' } })),
       ],
     ]) {
       const cache = createMockCache()
@@ -391,6 +414,27 @@ describe('api/barcode', () => {
     }
   })
 
+  it('returns 503 when upstream response exceeds the 1 MB byte cap before JSON parsing', async () => {
+    const cache = createMockCache()
+    const oversized = new Response(JSON.stringify({ status: 'success', product: { product_name: 'x'.repeat(2_000) } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_OK,
+      cache,
+      fetchImpl: vi.fn().mockResolvedValue(oversized),
+      maxResponseBytes: 512,
+    })
+
+    const res = mockRes()
+    await handler(mockReq({ query: { code: '3017620422003' } }), res)
+
+    expect(res.statusCode).toBe(503)
+    expect(res.body.error).toBe('upstream_unavailable')
+    expect(cache.writeFound).not.toHaveBeenCalled()
+  })
+
   it('returns 503 with no-store on upstream failure when no stale row exists', async () => {
     const cache = createMockCache()
     const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 503 })
@@ -406,14 +450,10 @@ describe('api/barcode', () => {
   })
 
   it('bypasses cache gracefully when service role key is unset (cache: null)', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        status: 'success',
-        product: { code: '0058800123456', product_name: 'Orange', product_name_en: 'Orange juice', quantity: '1 L' },
-      }),
-    })
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({
+      status: 'success',
+      product: { code: '0058800123456', product_name: 'Orange', product_name_en: 'Orange juice', quantity: '1 L' },
+    }))
     const handler = createBarcodeHandler({ authenticate: AUTH_OK, cache: null, fetchImpl })
 
     const res = mockRes()
@@ -425,7 +465,44 @@ describe('api/barcode', () => {
     expect(res.body.product.product_name_en).toBe('Orange juice')
   })
 
-  it('enforces two-tier rate limits: upstream 15/min on misses while cached hits still succeed', async () => {
+  it('enforces per-user cache-miss limit (6/min/user) ahead of global upstream pool', async () => {
+    const nowMs = Date.parse('2026-12-27T12:00:00Z')
+    const cache = createMockCache({
+      '3017620422003': {
+        code: '3017620422003',
+        status: 'found',
+        product_name: 'Nutella',
+        expires_at: new Date(nowMs + 86_400_000).toISOString(),
+      },
+    })
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 404 })
+    const handler = createBarcodeHandler({
+      authenticate: AUTH_OK,
+      cache,
+      fetchImpl,
+      now: () => nowMs,
+    })
+
+    for (let i = 0; i < 6; i++) {
+      const r = mockRes()
+      await handler(mockReq({ query: { code: String(20000000 + i) } }), r)
+      expect(r.statusCode).toBe(404)
+    }
+
+    const blockedMiss = mockRes()
+    await handler(mockReq({ query: { code: '29999999' } }), blockedMiss)
+    expect(blockedMiss.statusCode).toBe(429)
+    expect(blockedMiss.headers['retry-after']).toBeDefined()
+    expect(fetchImpl).toHaveBeenCalledTimes(6)
+
+    // Cached hits still succeed even after the user's miss budget is exhausted.
+    const cachedHit = mockRes()
+    await handler(mockReq({ query: { code: '3017620422003' } }), cachedHit)
+    expect(cachedHit.statusCode).toBe(200)
+    expect(cachedHit.headers['x-forage-cache']).toBe('hit')
+  })
+
+  it('enforces three-tier rate limits: global upstream 15/min across users on misses while cached hits still succeed', async () => {
     const nowMs = Date.parse('2026-12-27T12:00:00Z')
     const cache = createMockCache({
       '3017620422003': {
@@ -439,27 +516,30 @@ describe('api/barcode', () => {
       },
     })
     const userLimiter = createRateLimiter({ maxRequests: 60, windowMs: 60_000 })
+    const userMissLimiter = createRateLimiter({ maxRequests: 6, windowMs: 60_000 })
     const upstreamLimiter = createRateLimiter({ maxRequests: 15, windowMs: 60_000 })
     const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 404 })
 
     const handler = createBarcodeHandler({
-      authenticate: AUTH_OK,
+      authenticate: async (req) => ({ ok: true, user: { id: req.headers.authorization || 'user-1' } }),
       cache,
       fetchImpl,
       userLimiter,
+      userMissLimiter,
       upstreamLimiter,
       now: () => nowMs,
     })
 
     for (let i = 0; i < 15; i++) {
       const code = String(10000000 + i)
+      const userId = `user-${Math.floor(i / 5)}`
       const r = mockRes()
-      await handler(mockReq({ query: { code } }), r)
+      await handler(mockReq({ query: { code }, authorization: userId }), r)
       expect(r.statusCode).toBe(404)
     }
 
     const blockedMiss = mockRes()
-    await handler(mockReq({ query: { code: '99999999' } }), blockedMiss)
+    await handler(mockReq({ query: { code: '99999999' }, authorization: 'user-3' }), blockedMiss)
     expect(blockedMiss.statusCode).toBe(429)
     expect(blockedMiss.headers['retry-after']).toBeDefined()
     expect(blockedMiss.headers['x-forage-cache']).toBe('miss')
@@ -467,7 +547,7 @@ describe('api/barcode', () => {
 
     // Cached lookup still succeeds because upstream budget is miss-only.
     const cachedHit = mockRes()
-    await handler(mockReq({ query: { code: '3017620422003' } }), cachedHit)
+    await handler(mockReq({ query: { code: '3017620422003' }, authorization: 'user-3' }), cachedHit)
     expect(cachedHit.statusCode).toBe(200)
     expect(cachedHit.headers['x-forage-cache']).toBe('hit')
   })

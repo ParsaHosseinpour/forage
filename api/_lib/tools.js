@@ -21,9 +21,22 @@ import {
 const CATEGORY_VALUES = ['produce', 'protein', 'dairy', 'grains', 'pantry', 'frozen', 'other']
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+const MAX_INCOMING_ITEMS = 100
+const PAGE_SIZE = 500
+const MAX_TABLE_ROWS = 500
+
+function isValidIsoCalendarDate(value) {
+  if (!ISO_DATE_RE.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
 const isoDateSchema = z
   .string()
   .regex(ISO_DATE_RE, 'Use ISO date format YYYY-MM-DD (for example 2026-12-30).')
+  .refine(isValidIsoCalendarDate, 'Date must be a valid calendar date (YYYY-MM-DD).')
 
 const recipeIdSchema = z.union([
   z.number().int().positive(),
@@ -53,13 +66,37 @@ function errorResult(message, details) {
   }
 }
 
+function sanitizeDbError(error, fallback) {
+  if (error?.code === 'P0001' && /account limit reached/i.test(String(error?.message || ''))) {
+    return 'Account item limit reached. Remove old entries and try again.'
+  }
+  return fallback
+}
+
+async function fetchAllRows(makeQuery, { pageSize = PAGE_SIZE, maxRows = MAX_TABLE_ROWS } = {}) {
+  const all = []
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const q = makeQuery()
+    const end = Math.min(offset + pageSize - 1, maxRows - 1)
+    const { data, error } = await (typeof q?.range === 'function' ? q.range(offset, end) : q)
+    if (error) return { data: null, error }
+    const chunk = Array.isArray(data) ? data : []
+    all.push(...chunk)
+    if (typeof q?.range !== 'function' || chunk.length < end - offset + 1) break
+  }
+  return { data: all, error: null }
+}
+
 async function fetchUserKitchen(supabase, userId) {
   const [fridgeRes, profileRes] = await Promise.all([
-    supabase
-      .from('fridge_items')
-      .select('id, name, quantity, unit, category, expires_on, created_at')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false }),
+    fetchAllRows(
+      () => supabase
+        .from('fridge_items')
+        .select('id, name, quantity, unit, category, expires_on, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false }),
+      { maxRows: 500 },
+    ),
     supabase
       .from('profiles')
       .select('pantry_staples')
@@ -68,10 +105,10 @@ async function fetchUserKitchen(supabase, userId) {
   ])
 
   if (fridgeRes.error) {
-    throw new Error(`Could not load fridge: ${fridgeRes.error.message}`)
+    throw new Error(sanitizeDbError(fridgeRes.error, 'Could not load fridge.'))
   }
   if (profileRes.error) {
-    throw new Error(`Could not load pantry staples: ${profileRes.error.message}`)
+    throw new Error(sanitizeDbError(profileRes.error, 'Could not load pantry staples.'))
   }
 
   const fridgeItems = fridgeRes.data ?? []
@@ -113,7 +150,7 @@ export function createToolHandlers({ supabase, user }) {
           pantry_staples: pantryStaples,
         })
       } catch (err) {
-        return errorResult(err.message)
+        return errorResult(err.message || 'Could not load fridge.')
       }
     },
 
@@ -121,7 +158,7 @@ export function createToolHandlers({ supabase, user }) {
       const incoming = []
 
       if (typeof text === 'string' && text.trim().length > 0) {
-        for (const parsed of parseBulkIngredients(text)) {
+        for (const parsed of parseBulkIngredients(text).slice(0, MAX_INCOMING_ITEMS)) {
           incoming.push({
             name: parsed.name,
             quantity: parsed.quantity,
@@ -133,6 +170,7 @@ export function createToolHandlers({ supabase, user }) {
       }
 
       for (const item of items) {
+        if (incoming.length >= MAX_INCOMING_ITEMS) break
         const expiry = item.expires_on ?? item.expires_at ?? null
         incoming.push({
           name: item.name,
@@ -161,10 +199,11 @@ export function createToolHandlers({ supabase, user }) {
               .from('fridge_items')
               .update(plan.patch)
               .eq('id', plan.id)
+              .eq('user_id', userId)
               .select('id, name, quantity, unit, category, expires_on, created_at')
               .single()
             if (error) {
-              return errorResult(`Could not update "${candidate.name}": ${error.message}`)
+              return errorResult(sanitizeDbError(error, `Could not update "${candidate.name}".`))
             }
             const idx = working.findIndex((w) => w.id === plan.id)
             if (idx >= 0) working[idx] = data
@@ -184,7 +223,7 @@ export function createToolHandlers({ supabase, user }) {
               .select('id, name, quantity, unit, category, expires_on, created_at')
               .single()
             if (error) {
-              return errorResult(`Could not add "${candidate.name}": ${error.message}`)
+              return errorResult(sanitizeDbError(error, `Could not add "${candidate.name}".`))
             }
             working.unshift(data)
             added.push(formatFridgeRow(data))
@@ -199,7 +238,7 @@ export function createToolHandlers({ supabase, user }) {
           merged,
         })
       } catch (err) {
-        return errorResult(err.message)
+        return errorResult(err.message || 'Could not update fridge items.')
       }
     },
 
@@ -225,7 +264,7 @@ export function createToolHandlers({ supabase, user }) {
         })
 
         if (error) {
-          return errorResult(`Recipe search failed: ${error.message}`)
+          return errorResult(sanitizeDbError(error, 'Recipe search failed. Please try again.'))
         }
 
         let recipes = (data ?? [])
@@ -247,7 +286,7 @@ export function createToolHandlers({ supabase, user }) {
           recipes: sorted.map((r) => toRecipeSummary(r, servings)),
         })
       } catch (err) {
-        return errorResult(err.message)
+        return errorResult(err.message || 'Recipe search failed. Please try again.')
       }
     },
 
@@ -260,7 +299,7 @@ export function createToolHandlers({ supabase, user }) {
         ])
 
         if (error) {
-          return errorResult(`Could not load recipe: ${error.message}`)
+          return errorResult(sanitizeDbError(error, 'Could not load recipe.'))
         }
         if (!row) {
           return errorResult(`Recipe ${id} was not found.`)
@@ -305,7 +344,7 @@ export function createToolHandlers({ supabase, user }) {
           source_url: recipe.sourceUrl,
         })
       } catch (err) {
-        return errorResult(err.message)
+        return errorResult(err.message || 'Could not load recipe.')
       }
     },
 
@@ -318,7 +357,7 @@ export function createToolHandlers({ supabase, user }) {
         ])
 
         if (error) {
-          return errorResult(`Could not load recipe: ${error.message}`)
+          return errorResult(sanitizeDbError(error, 'Could not load recipe.'))
         }
         if (!row) {
           return errorResult(`Recipe ${id} was not found.`)
@@ -388,8 +427,9 @@ export function createToolHandlers({ supabase, user }) {
                 .from('fridge_items')
                 .delete()
                 .eq('id', item.fridgeItem.id)
+                .eq('user_id', userId)
               if (delErr) {
-                return errorResult(`Failed to remove "${item.fridgeItem.name}": ${delErr.message}`)
+                return errorResult(sanitizeDbError(delErr, `Failed to remove "${item.fridgeItem.name}".`))
               }
             }
             deductions.push({
@@ -410,8 +450,9 @@ export function createToolHandlers({ supabase, user }) {
                 .from('fridge_items')
                 .update({ quantity: nextQty })
                 .eq('id', item.fridgeItem.id)
+                .eq('user_id', userId)
               if (updErr) {
-                return errorResult(`Failed to update "${item.fridgeItem.name}": ${updErr.message}`)
+                return errorResult(sanitizeDbError(updErr, `Failed to update "${item.fridgeItem.name}".`))
               }
             }
             deductions.push({
@@ -465,7 +506,7 @@ export function createToolHandlers({ supabase, user }) {
             .single()
 
           if (histErr) {
-            return errorResult(`Fridge updated, but could not log cooking history: ${histErr.message}`)
+            return errorResult(sanitizeDbError(histErr, 'Fridge updated, but could not log cooking history.'))
           }
           historyId = historyRow?.id ?? null
         }
@@ -482,7 +523,7 @@ export function createToolHandlers({ supabase, user }) {
           skipped,
         })
       } catch (err) {
-        return errorResult(err.message)
+        return errorResult(err.message || 'Could not log cooked meal.')
       }
     },
 
@@ -493,28 +534,37 @@ export function createToolHandlers({ supabase, user }) {
 
         const [kitchen, savedRes, planRes, checksRes] = await Promise.all([
           fetchUserKitchen(supabase, userId),
-          supabase
-            .from('saved_recipes')
-            .select('recipe_id, recipe_json, saved_at')
-            .eq('user_id', userId)
-            .order('saved_at', { ascending: false }),
-          supabase
-            .from('meal_plan')
-            .select('id, week_start, slot_day, slot_type, recipe_id, recipe_json')
-            .eq('user_id', userId)
-            .gte('week_start', fromWeek)
-            .lte('week_start', toWeek)
-            .order('week_start')
-            .order('slot_day'),
-          supabase
-            .from('shopping_checks')
-            .select('ingredient_name')
-            .eq('user_id', userId),
+          fetchAllRows(
+            () => supabase
+              .from('saved_recipes')
+              .select('recipe_id, recipe_json, saved_at')
+              .eq('user_id', userId)
+              .order('saved_at', { ascending: false }),
+            { maxRows: 500 },
+          ),
+          fetchAllRows(
+            () => supabase
+              .from('meal_plan')
+              .select('id, week_start, slot_day, slot_type, recipe_id, recipe_json')
+              .eq('user_id', userId)
+              .gte('week_start', fromWeek)
+              .lte('week_start', toWeek)
+              .order('week_start')
+              .order('slot_day'),
+            { maxRows: 500 },
+          ),
+          fetchAllRows(
+            () => supabase
+              .from('shopping_checks')
+              .select('ingredient_name')
+              .eq('user_id', userId),
+            { maxRows: 500 },
+          ),
         ])
 
-        if (savedRes.error) return errorResult(`Could not load saved recipes: ${savedRes.error.message}`)
-        if (planRes.error) return errorResult(`Could not load meal plan: ${planRes.error.message}`)
-        if (checksRes.error) return errorResult(`Could not load shopping checks: ${checksRes.error.message}`)
+        if (savedRes.error) return errorResult(sanitizeDbError(savedRes.error, 'Could not load saved recipes.'))
+        if (planRes.error) return errorResult(sanitizeDbError(planRes.error, 'Could not load meal plan.'))
+        if (checksRes.error) return errorResult(sanitizeDbError(checksRes.error, 'Could not load shopping checks.'))
 
         const allIds = [...new Set(
           [...(savedRes.data ?? []), ...(planRes.data ?? [])]
@@ -633,7 +683,7 @@ export function createToolHandlers({ supabase, user }) {
           by_recipe: byRecipe,
         })
       } catch (err) {
-        return errorResult(err.message)
+        return errorResult(err.message || 'Could not build shopping list.')
       }
     },
   }

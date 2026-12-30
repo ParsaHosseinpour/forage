@@ -5,7 +5,7 @@ import { ingredientMatches } from '../../lib/recipeDb'
 import { getMissingTier } from '../../lib/recipeUtils'
 import { displayQty, formatFraction } from '../../lib/unitNorm'
 import { copyToClipboard } from '../../lib/shoppingLinks'
-import { extractDomain } from '../../lib/userRecipes'
+import { extractDomain, sanitizeHttpsUrl, sanitizeSourceUrl } from '../../lib/userRecipes'
 import Button from '../ui/Button'
 import SaveButton from './SaveButton'
 import CookItModal from './CookItModal'
@@ -147,6 +147,9 @@ export default function RecipeDetail({
   const protein   = nutrition.find(n => n.name === 'Protein')
   const carbs     = nutrition.find(n => n.name === 'Carbohydrates')
   const fat       = nutrition.find(n => n.name === 'Fat')
+  const safeImage = sanitizeHttpsUrl(detail?.image || recipe.image)
+  const safePrivateSourceUrl = sanitizeSourceUrl(detail?.sourceUrl || recipe.sourceUrl)
+  const safeDetailSourceUrl = sanitizeSourceUrl(detail?.sourceUrl)
 
   return (
     <div className="fade-in">
@@ -159,10 +162,10 @@ export default function RecipeDetail({
       </button>
 
       {/* Hero image */}
-      {(recipe.image || detail?.image) && (
+      {safeImage && (
         <div className="rounded-[10px] overflow-hidden mb-5 sm:mb-8"
              style={{ height: 'clamp(190px, 26vw, 320px)', background: 'var(--bg-sunk)', border: '2.5px solid var(--ink)' }}>
-          <img src={detail?.image || recipe.image} alt={recipe.title}
+          <img src={safeImage} alt={recipe.title}
                className="w-full h-full object-cover" />
         </div>
       )}
@@ -177,15 +180,15 @@ export default function RecipeDetail({
             >
               <Lock size={12} strokeWidth={2.2} aria-hidden="true" /> Private
             </span>
-            {(recipe.sourceUrl || detail?.sourceUrl) && (
+            {safePrivateSourceUrl && (
               <a
-                href={detail?.sourceUrl || recipe.sourceUrl}
+                href={safePrivateSourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-sm font-semibold hover:underline"
                 style={{ color: 'var(--brand)' }}
               >
-                Original recipe on {recipe.sourceDomain || detail?.sourceDomain || extractDomain(detail?.sourceUrl || recipe.sourceUrl) || 'source'} <span aria-hidden="true">→</span>
+                Original recipe on {recipe.sourceDomain || detail?.sourceDomain || extractDomain(safePrivateSourceUrl) || 'source'} <span aria-hidden="true">→</span>
               </a>
             )}
           </div>
@@ -262,8 +265,8 @@ export default function RecipeDetail({
               {recipe.cuisine || detail.cuisine}
             </span>
           )}
-          {!isPrivate && detail?.sourceUrl && (
-            <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer"
+          {!isPrivate && safeDetailSourceUrl && (
+            <a href={safeDetailSourceUrl} target="_blank" rel="noopener noreferrer"
                className="flex items-center gap-1.5 ml-auto hover:text-[var(--brand)] transition-colors">
               Source <ExternalLink size={13} />
             </a>
@@ -438,8 +441,8 @@ export default function RecipeDetail({
             ) : (
               <div className="text-sm" style={{ color: 'var(--ink-muted)' }}>
                 <p className="mb-3">Full instructions available at the source.</p>
-                {detail.sourceUrl && (
-                  <Button variant="secondary" onClick={() => window.open(detail.sourceUrl, '_blank')}>
+                {safeDetailSourceUrl && (
+                  <Button variant="secondary" onClick={() => window.open(safeDetailSourceUrl, '_blank', 'noopener,noreferrer')}>
                     <ExternalLink size={14} /> View source
                   </Button>
                 )}

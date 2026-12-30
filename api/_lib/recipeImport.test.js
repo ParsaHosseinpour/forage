@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import {
   RecipeImportError,
   assertPublicUrl,
+  createPinnedLookup,
   extractRecipeFromHtml,
   fetchHtmlSafely,
   isPrivateOrReservedIp,
@@ -17,7 +19,7 @@ function wrapHtml(jsonLd) {
 }
 
 describe('isPrivateOrReservedIp', () => {
-  it('blocks loopback, RFC1918, link-local, CGNAT, multicast, IPv6 local, and IPv4-mapped private IPs', () => {
+  it('blocks loopback, RFC1918, link-local, CGNAT, multicast, reserved IPv4/IPv6, and IPv4-mapped private IPs', () => {
     const blocked = [
       '127.0.0.1',
       '127.255.0.1',
@@ -25,6 +27,7 @@ describe('isPrivateOrReservedIp', () => {
       '10.255.255.254',
       '172.16.0.1',
       '172.31.255.255',
+      '192.88.99.1',
       '192.168.1.10',
       '169.254.169.254',
       '0.0.0.0',
@@ -33,12 +36,24 @@ describe('isPrivateOrReservedIp', () => {
       '240.0.0.1',
       '::1',
       '::',
-      'fc00::1',
-      'fd12:3456::1',
-      'fe80::1',
+      '::2',
+      '::ffff:0:127.0.0.1',
       '::ffff:127.0.0.1',
       '::ffff:169.254.169.254',
       '::ffff:10.0.0.5',
+      '64:ff9b:1::1',
+      '100::1',
+      '2001::1',
+      '2001:2::1',
+      '2001:10::1',
+      '2001:20::1',
+      '2002::1',
+      '3fff::1',
+      '5f00::1',
+      'fc00::1',
+      'fd12:3456::1',
+      'fe80::1',
+      'fec0::1',
       'not-an-ip',
     ]
     for (const ip of blocked) {
@@ -55,18 +70,22 @@ describe('isPrivateOrReservedIp', () => {
 })
 
 describe('parseAndValidateUrl', () => {
-  it('allows valid public http and https URLs', () => {
+  it('allows valid public http and https URLs on default ports, 80, or 443', () => {
     expect(parseAndValidateUrl('https://www.example.com/recipe').hostname).toBe('www.example.com')
-    expect(parseAndValidateUrl('http://recipes.example.org/soup').protocol).toBe('http:')
+    expect(parseAndValidateUrl('https://www.example.com:443/recipe').hostname).toBe('www.example.com')
+    expect(parseAndValidateUrl('http://recipes.example.org:80/soup').protocol).toBe('http:')
   })
 
-  it('rejects non-http protocols, localhost, private IPs, numeric/hex IP obfuscations, and credentials', () => {
+  it('rejects non-http protocols, non-standard ports, localhost, private IPs, numeric/hex IP obfuscations, and credentials', () => {
     const badUrls = [
       '',
       'not-a-url',
       'file:///etc/passwd',
       'ftp://example.com/recipe',
       'javascript:alert(1)',
+      'https://example.com:8080/recipe',
+      'https://example.com:8443/recipe',
+      'http://example.com:3000/recipe',
       'http://localhost:3000/admin',
       'http://sub.localhost/test',
       'http://service.internal/meta',
@@ -89,7 +108,7 @@ describe('parseAndValidateUrl', () => {
   })
 })
 
-describe('assertPublicUrl', () => {
+describe('assertPublicUrl and createPinnedLookup', () => {
   it('blocks domains that resolve to a private IP', async () => {
     const lookupImpl = vi.fn().mockResolvedValue([
       { address: '93.184.216.34', family: 4 },
@@ -104,6 +123,17 @@ describe('assertPublicUrl', () => {
     const parsed = await assertPublicUrl('https://example.com/recipe', { lookupImpl })
     expect(parsed.hostname).toBe('example.com')
   })
+
+  it('pins validated records in createPinnedLookup for both single and all:true callers', () => {
+    const lookup = createPinnedLookup([{ address: '93.184.216.34', family: 4 }])
+    const singleCb = vi.fn()
+    lookup('attacker.example', { family: 4 }, singleCb)
+    expect(singleCb).toHaveBeenCalledWith(null, '93.184.216.34', 4)
+
+    const allCb = vi.fn()
+    lookup('attacker.example', { all: true }, allCb)
+    expect(allCb).toHaveBeenCalledWith(null, [{ address: '93.184.216.34', family: 4 }])
+  })
 })
 
 describe('fetchHtmlSafely', () => {
@@ -117,6 +147,54 @@ describe('fetchHtmlSafely', () => {
     await expect(fetchHtmlSafely('https://example.com/start', { fetchImpl, lookupImpl: publicLookup }))
       .rejects.toMatchObject({ status: 400, code: 'blocked_url' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks HTTPS to HTTP redirect downgrades', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      status: 302,
+      headers: new Headers({ location: 'http://example.com/insecure' }),
+    })
+    await expect(fetchHtmlSafely('https://example.com/start', { fetchImpl, lookupImpl: publicLookup }))
+      .rejects.toMatchObject({ status: 400, code: 'blocked_url' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('pins the validated DNS IP into socket lookup and sends Accept-Encoding: identity', async () => {
+    const rebindLookup = vi.fn()
+      .mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }])
+      .mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }])
+    let seenOpts = null
+    const requestImpl = vi.fn((opts, cb) => {
+      seenOpts = opts
+      const req = new EventEmitter()
+      req.destroy = vi.fn()
+      req.end = () => {
+        const res = new EventEmitter()
+        res.statusCode = 200
+        res.headers = { 'content-type': 'text/html; charset=utf-8' }
+        res.destroy = vi.fn()
+        res.resume = vi.fn()
+        cb(res)
+        res.emit('data', Buffer.from('<html><body>ok</body></html>'))
+        res.emit('end')
+      }
+      return req
+    })
+
+    const out = await fetchHtmlSafely('https://example.com/recipe', { requestImpl, lookupImpl: rebindLookup })
+    expect(out.html).toContain('ok')
+    expect(rebindLookup).toHaveBeenCalledTimes(1)
+    expect(seenOpts.headers['Accept-Encoding']).toBe('identity')
+    expect(seenOpts.agent).toBe(false)
+    const pinnedCb = vi.fn()
+    seenOpts.lookup('example.com', {}, pinnedCb)
+    expect(pinnedCb).toHaveBeenCalledWith(null, '93.184.216.34', 4)
+  })
+
+  it('bounds DNS lookup with the request timeout', async () => {
+    const slowLookup = vi.fn(() => new Promise(() => {}))
+    await expect(fetchHtmlSafely('https://slow.example.com/recipe', { lookupImpl: slowLookup, timeoutMs: 30 }))
+      .rejects.toMatchObject({ status: 422, code: 'timeout' })
   })
 
   it('caps redirects at maxRedirects (3)', async () => {
@@ -145,6 +223,20 @@ describe('fetchHtmlSafely', () => {
     })
     await expect(fetchHtmlSafely('https://example.com/file.pdf', { fetchImpl, lookupImpl: publicLookup }))
       .rejects.toMatchObject({ status: 422, code: 'not_html' })
+  })
+
+  it('rejects missing response.body instead of falling back to response.text()', async () => {
+    const textSpy = vi.fn(async () => '<html><body>unsafe</body></html>')
+    const fetchImpl = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+      body: null,
+      text: textSpy,
+    })
+    await expect(fetchHtmlSafely('https://example.com/no-stream', { fetchImpl, lookupImpl: publicLookup }))
+      .rejects.toMatchObject({ status: 422, code: 'fetch_failed' })
+    expect(textSpy).not.toHaveBeenCalled()
   })
 
   it('enforces max response byte size cap', async () => {

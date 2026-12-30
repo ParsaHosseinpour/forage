@@ -4,6 +4,7 @@ import { Clock, ExternalLink, Share2, Check, ChevronLeft, ChefHat, Play } from '
 import { getRecipeDetails } from '../../lib/recipeEngine'
 import { copyToClipboard } from '../../lib/shoppingLinks'
 import { applyRouteSeo } from '../../lib/seo'
+import { sanitizeHttpsUrl, sanitizeSourceUrl } from '../../lib/userRecipes'
 import { useFridge } from '../../hooks/useFridge'
 import { usePantry } from '../../hooks/usePantry'
 import { useSavedRecipes } from '../../hooks/useSavedRecipes'
@@ -43,6 +44,7 @@ function SignedInSharedRecipe({ recipe, user }) {
   }, [isSaved, toggleSave, recipe, toast])
 
   const handleCook = useCallback(async (plan) => {
+    let failedCount = 0
     for (const item of plan) {
       try {
         if (item.willDelete) await fridgeHook.remove(item.fridgeItem.id)
@@ -51,10 +53,21 @@ function SignedInSharedRecipe({ recipe, user }) {
             quantity: Math.round(item.remaining * 100) / 100,
           })
         }
-      } catch (err) { console.error('Cook deduction:', err) }
+      } catch (err) {
+        failedCount += 1
+        console.error('Cook deduction:', err)
+      }
     }
     try { await logCook(recipe) } catch { /* non-fatal */ }
-    toast({ type: 'success', message: 'Fridge updated. Enjoy your meal.', duration: 4000 })
+    if (failedCount > 0) {
+      toast({
+        type: 'warning',
+        message: `Meal logged, but ${failedCount} fridge item${failedCount !== 1 ? 's' : ''} couldn’t be updated.`,
+        duration: 5000,
+      })
+    } else {
+      toast({ type: 'success', message: 'Fridge updated. Enjoy your meal.', duration: 4000 })
+    }
   }, [fridgeHook, logCook, recipe, toast])
 
   const handleSchedule = async (dayIdx, slotType, r, weekOffset = 0) => {
@@ -97,6 +110,8 @@ function PublicSharedRecipe({ recipe }) {
   const fat = nutrition.find(n => n.name === 'Fat')
   const defaultServings = recipe.servings || 4
   const multiplier = defaultServings > 0 ? servings / defaultServings : 1
+  const safeImage = sanitizeHttpsUrl(recipe.image)
+  const safeSourceUrl = sanitizeSourceUrl(recipe.sourceUrl)
 
   const handleShare = async () => {
     const url = `${window.location.origin}/r/${recipe.id}`
@@ -136,10 +151,10 @@ function PublicSharedRecipe({ recipe }) {
       </header>
 
       <main className="max-w-5xl mx-auto px-5 py-8 fade-in">
-        {recipe.image && (
+        {safeImage && (
           <div className="rounded-[12px] overflow-hidden mb-5 sm:mb-8"
                style={{ height: 'clamp(200px, 32vw, 380px)', background: 'var(--bg-sunk)', border: '2.5px solid var(--ink)' }}>
-            <img src={recipe.image} alt={recipe.title} className="w-full h-full object-cover" />
+            <img src={safeImage} alt={recipe.title} className="w-full h-full object-cover" />
           </div>
         )}
 
@@ -176,8 +191,8 @@ function PublicSharedRecipe({ recipe }) {
                 {recipe.cuisine}
               </span>
             )}
-            {recipe.sourceUrl && (
-              <a href={recipe.sourceUrl} target="_blank" rel="noopener noreferrer"
+            {safeSourceUrl && (
+              <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer"
                  className="flex items-center gap-1.5 ml-auto hover:text-[var(--brand)] transition-colors">
                 Source <ExternalLink size={13} />
               </a>

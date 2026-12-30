@@ -1076,11 +1076,75 @@ describe('MCP abuse and rate-limit guards', () => {
     expect(res2.getHeader('Retry-After')).toBeTruthy()
   })
 
-  it('rejects oversized Bearer tokens and untrusted *.vercel.app origins', async () => {
-    const { extractBearerToken, isAllowedOrigin } = await import('./_lib/auth.js')
+  it('rejects oversized Bearer tokens, untrusted *.vercel.app origins, and localhost in production', async () => {
+    const { extractBearerToken, isAllowedOrigin, getPublicOrigin } = await import('./_lib/auth.js')
     expect(extractBearerToken({ headers: { authorization: `Bearer ${'a'.repeat(4097)}` } })).toBeNull()
     expect(extractBearerToken({ headers: { authorization: 'Bearer good.jwt.token' } })).toBe('good.jwt.token')
     expect(isAllowedOrigin('https://evil-forage-clone.vercel.app', { headers: { host: 'forages.cv' } })).toBe(false)
     expect(isAllowedOrigin('https://forages.cv', { headers: { host: 'forages.cv' } })).toBe(true)
+
+    const prevEnv = process.env.VERCEL_ENV
+    process.env.VERCEL_ENV = 'production'
+    try {
+      expect(isAllowedOrigin('http://localhost:3000', { headers: { host: 'forages.cv' } })).toBe(false)
+    } finally {
+      if (prevEnv === undefined) delete process.env.VERCEL_ENV
+      else process.env.VERCEL_ENV = prevEnv
+    }
+
+    expect(getPublicOrigin({ headers: { host: 'forages.cv', 'x-forwarded-proto': 'javascript' } })).toBe('https://forages.cv')
+  })
+
+  it('caps concurrent unauthenticated MCP bursts at authFailLimiter maxRequests', async () => {
+    const { createRateLimiter } = await import('./_lib/rateLimit.js')
+    const authSpy = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15))
+      return { ok: false, status: 401, error: 'invalid_token', message: 'Invalid token.' }
+    })
+    const handler = createMcpHandler({
+      authenticate: authSpy,
+      authFailLimiter: createRateLimiter({ maxRequests: 2, windowMs: 60_000 }),
+      userLimiter: createRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+    })
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => {
+        const res = createMockRes()
+        return handler(createMockReq({ headers: { 'x-real-ip': '203.0.113.99', authorization: 'Bearer bad' } }), res).then(() => res)
+      }),
+    )
+
+    expect(authSpy).toHaveBeenCalledTimes(2)
+    expect(results.filter((r) => r.statusCode === 401)).toHaveLength(2)
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(6)
+  })
+
+  it('caps add_fridge_items parsed text output at 100 items, validates calendar dates, and sanitizes DB errors', async () => {
+    const supabase = createMockSupabase()
+    const handlers = createToolHandlers({ supabase, user: USER })
+    const manyItems = Array.from({ length: 130 }, (_, i) => `item${i}`).join(', ')
+    const res = await handlers.add_fridge_items({ text: manyItems })
+    const payload = JSON.parse(res.content[0].text)
+    expect(payload.total_processed).toBe(100)
+    expect(payload.added_count).toBe(100)
+
+    const itemSchema = TOOL_METADATA.add_fridge_items.inputSchema.items.unwrap().element
+    expect(itemSchema.safeParse({ name: 'milk', expires_on: '2026-99-99' }).success).toBe(false)
+    expect(itemSchema.safeParse({ name: 'milk', expires_on: '2026-02-30' }).success).toBe(false)
+    expect(itemSchema.safeParse({ name: 'milk', expires_on: '2026-12-30' }).success).toBe(true)
+
+    const errSupabase = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            order: async () => ({ data: null, error: { message: 'relation public.secret_col violated' } }),
+          }),
+        }),
+      }),
+    }
+    const errHandlers = createToolHandlers({ supabase: errSupabase, user: USER })
+    const errRes = await errHandlers.get_fridge()
+    expect(errRes.isError).toBe(true)
+    expect(errRes.content[0].text).not.toContain('secret_col')
   })
 })

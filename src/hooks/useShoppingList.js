@@ -43,22 +43,27 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
   }, [knownNames])
 
   /**
-   * byRecipe: all ingredients grouped by recipe title.
-   * Includes saved recipes and planned meals (titled with when they are planned).
-   * Each entry carries _inFridge so the view can filter/style.
+   * byRecipe: all ingredients grouped by unique recipe/slot ID.
+   * Each ingredient entry retains `_recipeLabel` for display so duplicate
+   * recipe titles never overwrite one another.
    */
   const byRecipe = useMemo(() => {
     const map = new Map()
 
     const processRecipes = (recipes, planned = false) => {
-      for (const row of recipes) {
+      for (let idx = 0; idx < recipes.length; idx++) {
+        const row = recipes[idx]
         const recipe = row.recipe_json ?? row
         const base   = cleanRecipeTitle(recipe.title) || 'Unknown recipe'
         // A planned meal says when it is planned, so the same recipe on two
         // days (or two weeks) stays two entries instead of collapsing into one.
-        const title  = planned && row.week_start != null
+        const label  = planned && row.week_start != null
           ? `${base}, planned${row.slot_type ? ` for ${row.slot_type}` : ''} on ${plannedDate(row.week_start, row.slot_day)}`
           : planned ? `${base}, planned` : base
+        const baseKey = planned
+          ? `plan:${row.id ?? `${row.week_start ?? ''}:${row.slot_day ?? ''}:${row.slot_type ?? ''}:${row.recipe_id ?? recipe.id ?? idx}`}`
+          : `saved:${row.recipe_id ?? recipe.id ?? idx}`
+        const key = map.has(baseKey) ? `${baseKey}#${idx}` : baseKey
         const allIngs = recipe.extendedIngredients?.length
           ? recipe.extendedIngredients
           : recipe.missedIngredients ?? []
@@ -70,17 +75,18 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
             const rawUnit = ing.unit || parsed.unit || ''
             const amount = ing.amount ?? parsed.amount ?? null
             return {
-              name:      cleanName,
-              original:  ing.original || cleanName || '',
+              name:         cleanName,
+              original:     ing.original || cleanName || '',
               amount,
-              unit:      rawUnit,
-              _inFridge: inFridge(cleanName),
-              _recipeId: recipe.id,
+              unit:         rawUnit,
+              _inFridge:    inFridge(cleanName),
+              _recipeId:    recipe.id,
+              _recipeLabel: label,
             }
           })
           .filter(e => e.name)
 
-        if (entries.length > 0) map.set(title, entries)
+        if (entries.length > 0) map.set(key, entries)
       }
     }
 
@@ -93,7 +99,8 @@ export function useShoppingList(userId, savedRecipes, fridgeItems = [], pantrySt
   const { need, have } = useMemo(() => {
     const needMap = new Map()
     const haveMap = new Map()
-    for (const [recipeName, ings] of byRecipe) {
+    for (const [recipeKey, ings] of byRecipe) {
+      const recipeName = ings[0]?._recipeLabel || recipeKey
       for (const ing of ings) {
         const key    = canonicalIngredientKey(ing.name) || ing.name.toLowerCase()
         const target = ing._inFridge ? haveMap : needMap

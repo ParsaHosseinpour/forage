@@ -122,5 +122,16 @@ describe('recipeParsing regression fixes (audit batch)', () => {
     expect(estimateCookTime([], 'Let the soup cool in the fridge for 1 hr or so.')).toBe(70)
     expect(estimateCookTime([], 'Set aside for an hour or so to brine. Keeps in the fridge for 3 days.')).toBe(70)
   })
+
+  it('guards decodeHtmlEntities against out-of-range code points and avoids ReDoS in PACK_COUNT_SIZE_RE', async () => {
+    const { decodeHtmlEntities, parseIngredientLine } = await import('./recipeParsing')
+    expect(decodeHtmlEntities('&#999999999; &#xFFFFFFFF; &#x1F345; &amp;')).toBe('&#999999999; &#xFFFFFFFF; 🍅 &')
+    // Long repeated container words should complete almost instantaneously (no catastrophic backtracking).
+    const t0 = performance.now()
+    const pathological = `2 400-g ${'can '.repeat(40)}tomatoes`
+    parseIngredientLine(pathological)
+    expect(performance.now() - t0).toBeLessThan(200)
+    expect(parseIngredientLine('2 400g cans chopped tomatoes')).toEqual({ amount: 800, unit: 'g', name: 'tomatoes' })
+  })
 })
 

@@ -117,6 +117,30 @@ describe('POST /api/import-recipe', () => {
     expect(okRes.body.recipe.title).toBe('Quick Chickpea Curry')
     expect(okRes.body.recipe.sourceDomain).toBe('example.com')
     expect(okRes.headers['cache-control']).toBe('no-store')
+    expect(okRes.headers.vary).toBe('Origin, Authorization')
+  })
+
+  it('caps concurrent unauthenticated bursts at authFailLimiter maxRequests', async () => {
+    const authSpy = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15))
+      return { ok: false, status: 401, error: 'unauthorized', message: 'Invalid token' }
+    })
+    const handler = createImportRecipeHandler({
+      authenticate: authSpy,
+      fetchPage: vi.fn(),
+      authFailLimiter: createRateLimiter({ maxRequests: 2, windowMs: 60_000 }),
+    })
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => {
+        const res = createMockRes()
+        return handler(createReq({ body: { url: 'https://example.com/recipe' } }), res).then(() => res)
+      }),
+    )
+
+    expect(authSpy).toHaveBeenCalledTimes(2)
+    expect(results.filter((r) => r.statusCode === 401)).toHaveLength(2)
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(6)
   })
 
   it('passes through RecipeImportError status/code (e.g. 422 no_recipe_found or 400 blocked_url)', async () => {

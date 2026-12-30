@@ -30,14 +30,59 @@ const FIELDS = [
 ].join(',')
 const BARCODE_RE = /^\d{8,14}$/
 const UPSTREAM_TIMEOUT_MS = 6_000
+const MAX_OFF_RESPONSE_BYTES = 1_048_576 // 1 MB
 const UPSTREAM_BUCKET = 'off-upstream'
 
-// Two-tier rate limiting:
+// Three-tier rate limiting:
 //   - Per-user total requests (generous so scanning cached staples stays instant)
-//   - Upstream Open Food Facts budget (strictly 15 req/min on actual cache misses)
+//   - Per-user cache misses (strict 6/min so one account cannot exhaust the shared OFF budget)
+//   - Global upstream Open Food Facts budget (strictly 15 req/min on actual cache misses)
 const DEFAULT_USER_RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
+const DEFAULT_USER_MISS_LIMIT = { maxRequests: 6, windowMs: 60_000 }
 const DEFAULT_UPSTREAM_RATE_LIMIT = { maxRequests: 15, windowMs: 60_000 }
 const DEFAULT_AUTH_FAIL_LIMIT = { maxRequests: 20, windowMs: 60_000 }
+
+async function readJsonCapped(response, maxBytes, controller) {
+  const lenHeader = response.headers?.get?.('content-length')
+  if (lenHeader) {
+    const declared = Number(lenHeader)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error('Upstream response too large')
+    }
+  }
+
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    throw new Error('Upstream response body unavailable')
+  }
+
+  const reader = response.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        controller.abort()
+        throw new Error('Upstream response too large')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(merged)
+  return JSON.parse(text)
+}
 
 /**
  * Authenticated serverless proxy for Open Food Facts API v3 product lookups,
@@ -55,9 +100,11 @@ export function createBarcodeHandler({
   cache = undefined, // undefined -> lazy-create from SUPABASE_SERVICE_ROLE_KEY; null -> bypass
   fetchImpl = fetch,
   userLimiter = createRateLimiter(DEFAULT_USER_RATE_LIMIT),
+  userMissLimiter = createRateLimiter(DEFAULT_USER_MISS_LIMIT),
   upstreamLimiter = createRateLimiter(DEFAULT_UPSTREAM_RATE_LIMIT),
   authFailLimiter = createRateLimiter(DEFAULT_AUTH_FAIL_LIMIT),
   timeoutMs = UPSTREAM_TIMEOUT_MS,
+  maxResponseBytes = MAX_OFF_RESPONSE_BYTES,
   now = () => Date.now(),
 } = {}) {
   let resolvedCache = cache
@@ -81,7 +128,8 @@ export function createBarcodeHandler({
     }
 
     const clientIp = getClientIp(req)
-    const authGate = authFailLimiter.check(clientIp, now())
+    // Reserve synchronously before awaiting authenticate() so concurrent bursts cannot bypass the cap.
+    const authGate = authFailLimiter.consume(clientIp, now())
     if (!authGate.allowed) {
       res.setHeader('Retry-After', String(authGate.retryAfterSec))
       res.setHeader('Cache-Control', 'no-store')
@@ -91,11 +139,18 @@ export function createBarcodeHandler({
       })
     }
 
-    const auth = await authenticate(req)
+    let auth
+    try {
+      auth = await authenticate(req)
+    } catch (err) {
+      authFailLimiter.release?.(clientIp, authGate.ticket)
+      throw err
+    }
     if (!auth.ok) {
       if (auth.status === 401) {
-        authFailLimiter.consume(clientIp, now())
         res.setHeader('WWW-Authenticate', 'Bearer realm="Forage"')
+      } else {
+        authFailLimiter.release?.(clientIp, authGate.ticket)
       }
       res.setHeader('Cache-Control', 'no-store')
       return res.status(auth.status).json({
@@ -103,6 +158,7 @@ export function createBarcodeHandler({
         message: auth.status === 401 ? 'Please sign in to look up barcodes.' : auth.message,
       })
     }
+    authFailLimiter.release?.(clientIp, authGate.ticket)
 
     const rawCode = extractCodeParam(req)
     const digits = rawCode.replace(/[\s-]+/g, '')
@@ -115,7 +171,8 @@ export function createBarcodeHandler({
     }
 
     // Tier 1: generous per-user request cap (cache hits stay snappy).
-    const userGate = userLimiter.consume(auth.user?.id || clientIp, now())
+    const userKey = auth.user?.id || clientIp
+    const userGate = userLimiter.consume(userKey, now())
     if (!userGate.allowed) {
       res.setHeader('Retry-After', String(userGate.retryAfterSec))
       res.setHeader('Cache-Control', 'no-store')
@@ -169,7 +226,21 @@ export function createBarcodeHandler({
       return res.status(status).json(body)
     }
 
-    // Tier 2: strict upstream Open Food Facts budget (15 req/min on actual misses only).
+    // Tier 2: strict per-user cache-miss cap (6 req/min/user) ahead of the shared upstream pool.
+    const userMissGate = userMissLimiter.consume(userKey, now())
+    if (!userMissGate.allowed) {
+      if (!staleProduct) {
+        res.setHeader('Retry-After', String(userMissGate.retryAfterSec))
+      }
+      return serveStaleOrFail(429, {
+        found: false,
+        code: digits,
+        error: 'rate_limited',
+        message: 'Too many new barcode lookups. Please wait a minute and try again.',
+      })
+    }
+
+    // Tier 3: strict global upstream Open Food Facts budget (15 req/min on actual misses only).
     const upstreamGate = upstreamLimiter.consume(UPSTREAM_BUCKET, now())
     if (!upstreamGate.allowed) {
       if (!staleProduct) {
@@ -219,7 +290,7 @@ export function createBarcodeHandler({
         })
       }
 
-      const data = await upstream.json()
+      const data = await readJsonCapped(upstream, maxResponseBytes, controller)
       const cachePayload = data?.status === 'failure'
         ? null
         : sanitizeCachePayload(data?.product, digits)

@@ -137,17 +137,27 @@ export default function SavedPage({ user }) {
   // ── Cook It — runs from both the modal (card) and the detail page ──────────
   const executeCook = async (recipe, plan) => {
     // 1. Apply fridge deductions
+    let failedCount = 0
     for (const item of plan) {
       try {
         if (item.willDelete) await fridgeRemove(item.fridgeItem.id)
         else if (item.canCompute) await fridgeUpdate(item.fridgeItem.id, { quantity: Math.round(item.remaining * 100) / 100 })
       } catch (err) {
+        failedCount += 1
         console.error('Cook deduction error:', err)
       }
     }
     // 2. Log to history
     try { await logCook(recipe) } catch { /* non-fatal */ }
-    toast({ type: 'success', message: 'Fridge updated. Enjoy your meal.', duration: 4000 })
+    if (failedCount > 0) {
+      toast({
+        type: 'warning',
+        message: `Meal logged, but ${failedCount} fridge item${failedCount !== 1 ? 's' : ''} couldn’t be updated.`,
+        duration: 5000,
+      })
+    } else {
+      toast({ type: 'success', message: 'Fridge updated. Enjoy your meal.', duration: 4000 })
+    }
   }
 
   const handleCardCook = (recipe) => setCookModal(recipe)

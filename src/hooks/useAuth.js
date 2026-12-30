@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { clearUserData } from '../lib/outbox'
+import { clearRecipesViewCache } from '../lib/recipesViewCache'
 
 function hasAuthParamsInUrl() {
   if (typeof window === 'undefined') return false
@@ -75,8 +76,13 @@ export function useAuth(pathname = '/') {
 
       const { data } = supabase.auth.onAuthStateChange((event, session) => {
         if (!active) return
-        if (event === 'SIGNED_OUT') clearUserData(lastUserId.current)
-        lastUserId.current = session?.user?.id ?? lastUserId.current
+        if (event === 'SIGNED_OUT') {
+          clearUserData(lastUserId.current)
+          clearRecipesViewCache(lastUserId.current)
+          lastUserId.current = null
+        } else {
+          lastUserId.current = session?.user?.id ?? lastUserId.current
+        }
         setUser(session?.user ?? null)
         if (event === 'PASSWORD_RECOVERY') {
           setPasswordRecovery(true)

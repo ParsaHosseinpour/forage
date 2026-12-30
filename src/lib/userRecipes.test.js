@@ -147,3 +147,19 @@ describe('importRecipeFromUrl', () => {
     })
   })
 })
+
+describe('URL sanitizers', () => {
+  it('blocks javascript:, data:, vbscript:, and non-https image URLs', async () => {
+    const { sanitizeHttpsUrl, sanitizeSourceUrl } = await import('./userRecipes.js')
+    expect(sanitizeSourceUrl('https://example.com/recipe')).toBe('https://example.com/recipe')
+    expect(sanitizeSourceUrl('http://example.com/recipe')).toBe('http://example.com/recipe')
+    expect(sanitizeSourceUrl('javascript:alert(1)')).toBe('')
+    expect(sanitizeSourceUrl('data:text/html,<script>alert(1)</script>')).toBe('')
+    expect(sanitizeSourceUrl('vbscript:msgbox(1)')).toBe('')
+
+    expect(sanitizeHttpsUrl('https://cdn.example.com/pic.jpg')).toBe('https://cdn.example.com/pic.jpg')
+    expect(sanitizeHttpsUrl('http://cdn.example.com/pic.jpg')).toBeNull()
+    expect(sanitizeHttpsUrl('javascript:alert(1)')).toBeNull()
+    expect(sanitizeHttpsUrl('data:image/svg+xml,<svg/>')).toBeNull()
+  })
+})

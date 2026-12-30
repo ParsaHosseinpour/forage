@@ -4,6 +4,7 @@ import { Check, ExternalLink, ShieldCheck, X } from 'lucide-react'
 import Button from '../ui/Button'
 import { Input, Label } from '../ui/Input'
 import Produce from '../ui/Produce'
+import TurnstileWidget from './TurnstileWidget'
 import {
   approveOAuthAuthorization,
   denyOAuthAuthorization,
@@ -111,6 +112,9 @@ export default function OAuthConsentPage({ user, redirect = defaultRedirect }) {
   const [signingIn, setSigningIn] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
   const [signInError, setSignInError] = useState('')
+  const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY || '').trim()
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [captchaReset, setCaptchaReset] = useState(0)
 
   useEffect(() => {
     document.title = 'Authorize app · Forage'
@@ -162,14 +166,26 @@ export default function OAuthConsentPage({ user, redirect = defaultRedirect }) {
 
   const handleSignIn = async (e) => {
     e.preventDefault()
+    if (turnstileSiteKey && !captchaToken) {
+      setSignInError('Please complete the security check first.')
+      return
+    }
     setSignInError('')
     setSigningIn(true)
     try {
-      const { error: err } = await signIn(email, password)
+      const { error: err } = captchaToken
+        ? await signIn(email, password, captchaToken)
+        : await signIn(email, password)
       if (err) throw err
     } catch (err) {
-      setSignInError(err?.message || 'Could not sign in.')
+      const msg = err?.message || 'Could not sign in.'
+      setSignInError(
+        /captcha/i.test(msg)
+          ? 'Security check failed or expired — please complete the check and try again.'
+          : msg,
+      )
     } finally {
+      if (turnstileSiteKey) setCaptchaReset((n) => n + 1)
       setSigningIn(false)
     }
   }
@@ -270,6 +286,14 @@ export default function OAuthConsentPage({ user, redirect = defaultRedirect }) {
             >
               {signInError}
             </p>
+          )}
+
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              resetKey={captchaReset}
+              onVerify={setCaptchaToken}
+            />
           )}
 
           <Button type="submit" loading={signingIn} disabled={googleLoading} className="w-full">

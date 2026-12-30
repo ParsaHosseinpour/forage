@@ -4,6 +4,7 @@ import { getRecipeDetails } from '../../lib/recipeEngine'
 import BuyIngredientsButton from '../ui/BuyIngredientsButton'
 import { useDialog } from '../../hooks/useDialog'
 import { formatFraction } from '../../lib/unitNorm'
+import { sanitizeHttpsUrl, sanitizeSourceUrl } from '../../lib/userRecipes'
 
 // ── Fraction formatter (shared with displayQty / formatQty) ──────────────────
 
@@ -33,7 +34,10 @@ export default function RecipePreviewModal({ entry, onClose }) {
 
   useEffect(() => {
     let cancelled = false
-    const alreadyFull = recipe._source === 'db' && recipe.extendedIngredients?.length > 0
+    const alreadyFull =
+      recipe._source === 'user' ||
+      recipe._private ||
+      (recipe._source === 'db' && recipe.extendedIngredients?.length > 0)
     const p = alreadyFull
       ? Promise.resolve({ detail: recipe })
       : getRecipeDetails(recipe.id)
@@ -55,6 +59,8 @@ export default function RecipePreviewModal({ entry, onClose }) {
 
   const steps = detail?.analyzedInstructions?.[0]?.steps ?? []
   const ings  = detail?.extendedIngredients ?? recipe.extendedIngredients ?? []
+  const safeImage = sanitizeHttpsUrl(recipe.image || detail?.image)
+  const safeSourceUrl = sanitizeSourceUrl(detail?.sourceUrl)
 
   // Names of ingredients the user doesn't appear to have (no fridge context here, show all)
   const missingNames = ings
@@ -119,10 +125,10 @@ export default function RecipePreviewModal({ entry, onClose }) {
             <div className="p-6 space-y-6">
 
               {/* Hero image */}
-              {(recipe.image || detail.image) && (
+              {safeImage && (
                 <div className="rounded-xl overflow-hidden h-44"
                      style={{ background: 'var(--bg-sunk)' }}>
-                  <img src={recipe.image || detail.image} alt={recipe.title}
+                  <img src={safeImage} alt={recipe.title}
                        className="w-full h-full object-cover" />
                 </div>
               )}
@@ -206,8 +212,8 @@ export default function RecipePreviewModal({ entry, onClose }) {
                     <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
                       Full details are on the original recipe page.
                     </p>
-                    {detail.sourceUrl && (
-                      <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer"
+                    {safeSourceUrl && (
+                      <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer"
                          className="text-sm mt-2 inline-block underline"
                          style={{ color: 'var(--brand)' }}>
                         View recipe →

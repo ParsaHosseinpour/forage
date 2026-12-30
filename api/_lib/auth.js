@@ -26,6 +26,7 @@ function getExtraAllowedOrigins() {
 }
 
 function isLocalhostOrigin(origin) {
+  if (process.env.VERCEL_ENV === 'production') return false
   try {
     const u = new URL(origin)
     return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
@@ -107,7 +108,8 @@ export function getPublicOrigin(req) {
 
   const host = (req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim()
   if (host) {
-    const protoHeader = (req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim()
+    const rawProto = (req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
+    const protoHeader = (rawProto === 'http' || rawProto === 'https') ? rawProto : ''
     const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)
     const proto = protoHeader || (isLocal ? 'http' : 'https')
     if (isLocal || host === 'forages.cv' || host === 'www.forages.cv' || host.endsWith('.vercel.app')) {

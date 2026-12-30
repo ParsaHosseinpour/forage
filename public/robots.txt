@@ -9,5 +9,6 @@ Disallow: /profile
 Disallow: /login
 Disallow: /oauth/
 Disallow: /reset-password
+Disallow: /api/
 
 Sitemap: https://forages.cv/sitemap.xml
